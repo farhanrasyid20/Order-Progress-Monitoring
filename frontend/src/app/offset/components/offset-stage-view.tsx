@@ -5,11 +5,14 @@ import { WorkflowStageView } from "@/components/workflow/workflow-stage-view";
 import { Button } from "@/components/ui/button";
 import type { IconName } from "@/components/ui/icon";
 import type { WorkflowStage } from "@/types/order";
+import { hasCurrentOffsetCompletion, offsetToolingEditAccess } from "@/lib/offset-readiness";
+import { hasValidOffsetVarnishCompletion } from "@/lib/offset-preparation";
 import { OffsetStageModal } from "./offset-stage-modal";
 import { OffsetPrepressModal } from "./offset-prepress-modal";
-import { OffsetToolingAddModal, OffsetToolingEditModal } from "./offset-tooling-management-modals";
+import { OffsetToolingAddModal, OffsetToolingEditModal, OffsetPreparationLockedDialog } from "./offset-tooling-management-modals";
 import { OffsetVarnishModal } from "./offset-varnish-modal";
-import type { QueueTableFilterConfig } from "@/components/workflow/workflow-stage-view";
+import { OffsetCompletedPreparationDialog } from "./offset-continue-confirmation";
+import type { QueueTableFilterConfig, WorkflowEditModalRenderProps } from "@/components/workflow/workflow-stage-view";
 
 export type OffsetStageViewProps = {
   stage: Extract<
@@ -24,6 +27,12 @@ export type OffsetStageViewProps = {
   icon?: IconName;
   queueTableFilters?: QueueTableFilterConfig;
 };
+
+function renderToolingEditor({ order, onClose, onToolingSaved }: WorkflowEditModalRenderProps) {
+  const access = offsetToolingEditAccess(order);
+  if (access.kind === "locked") return <OffsetPreparationLockedDialog reason={access.reason} onClose={onClose} />;
+  return <OffsetToolingEditModal order={order} onClose={onClose} onSaved={onToolingSaved} />;
+}
 
 /** Reuses one queue shell while retaining distinct Offset stages and handoffs. */
 export function OffsetStageView({
@@ -49,13 +58,15 @@ export function OffsetStageView({
       queueCopy={queueCopy}
       pageAction={stage === "offset-plate" ? <Button type="button" icon="plus" onClick={() => setIsAddToolingOpen(true)}>Add Tooling</Button> : undefined}
       convertingTableFilter={stage === "offset-plate" ? "offset-tooling" : undefined}
-      renderEditModal={({ order, onClose }) => (
+      renderEditModal={stage === "offset-plate" ? renderToolingEditor : ({ order, onClose, onPreparationSaved }) => (
         stage === "offset-prepress"
-          ? <OffsetPrepressModal order={order} onClose={onClose} />
-          : stage === "offset-plate"
-            ? <OffsetToolingEditModal order={order} onClose={onClose} />
-            : stage === "offset-varnish"
-              ? <OffsetVarnishModal order={order} onClose={onClose} />
+          ? hasCurrentOffsetCompletion(order, "prepress")
+            ? <OffsetCompletedPreparationDialog onClose={onClose} />
+            : <OffsetPrepressModal order={order} onClose={onClose} onSaved={onPreparationSaved} />
+          : stage === "offset-varnish"
+            ? hasValidOffsetVarnishCompletion(order)
+              ? <OffsetCompletedPreparationDialog onClose={onClose} />
+              : <OffsetVarnishModal order={order} onClose={onClose} onSaved={onPreparationSaved} />
             : <OffsetStageModal order={order} onClose={onClose} title={title} nextLabel={nextLabel} />
       )}
     />

@@ -335,7 +335,7 @@ test("Order Tooling queue status mirrors the latest selected requirement status"
   h.save("tooling", false, "available");
   assert.equal(
     h.queue.requirementQueueDisplay(h.api().orders[0], "tooling").status,
-    "Available / Existing",
+    "-",
   );
 });
 
@@ -352,7 +352,7 @@ test("Order Rubber queue status mirrors the latest selected requirement status",
   h.save("rubber", false, "available");
   assert.equal(
     h.queue.requirementQueueDisplay(h.api().orders[0], "rubber").status,
-    "Available / Existing",
+    "-",
   );
 });
 
@@ -603,7 +603,7 @@ test("Offset Tooling / Plate stores one project-owned active record without chan
   }];
   const values = {
     mcNo: "MC-PL-01", status: "ordered", grammage: "310 gsm", openWidth: "700", openLength: "1000",
-    priority: "Hard", machine: "DC TMZ", orderDate: "2026-11-23", receivedDate: "2026-11-25",
+    priority: "Hard", machine: "DC TMZ", orderDate: "2026-11-23", expectedDate: "2026-11-25", receivedDate: "2026-11-25",
     supplier: "Plate Supplier", invoiceNumber: "INV-PL-01", price: "500000", remark: "Tooling note",
   };
 
@@ -630,7 +630,7 @@ test("manual Offset Tooling is retained independently without creating or changi
   const before = structuredClone(h.api().orders);
   h.api().createManualOffsetTooling({
     mcNo: "TOOL-MANUAL-01", customer: "Manual Customer", description: "Manual plate", material: "Ivory",
-    imposition: "2 UP", pic: "PIC", status: "not_ordered", grammage: "310 gsm", openWidth: "700", openLength: "1000",
+    imposition: "2 UP", pic: "PIC", status: "ordered", grammage: "310 gsm", openWidth: "700", openLength: "1000",
     priority: "Medium", machine: "DC Flat", orderDate: "", receivedDate: "", supplier: "", invoiceNumber: "", price: "", remark: "",
   });
   const current = h.api();
@@ -646,7 +646,7 @@ test("manual Offset Tooling cannot be selected by an Offset project", () => {
   const original = structuredClone(h.api().orders[0]);
   h.api().createManualOffsetTooling({
     mcNo: "TOOL-CATALOG-01", customer: "Catalog Customer", description: "Catalog carton", material: "Ivory",
-    imposition: "4 UP", pic: "PIC", status: "not_ordered", grammage: "310 gsm", openWidth: "700", openLength: "1000",
+    imposition: "4 UP", pic: "PIC", status: "ordered", grammage: "310 gsm", openWidth: "700", openLength: "1000",
     priority: "Medium", machine: "DC Flat", orderDate: "", receivedDate: "", supplier: "", invoiceNumber: "", price: "", remark: "",
   });
   h.states[0] = [{
@@ -668,7 +668,7 @@ test("received manual tooling remains independent from project history", () => {
   const original = structuredClone(h.api().orders[0]);
   const values = {
     mcNo: "TOOL-RECEIVED-01", customer: "Received Customer", description: "Carton", material: "Ivory",
-    imposition: "2 UP", pic: "PIC", status: "not_ordered", grammage: "310 gsm", openWidth: "700", openLength: "1000",
+    imposition: "2 UP", pic: "PIC", status: "ordered", grammage: "310 gsm", openWidth: "700", openLength: "1000",
     priority: "Medium", machine: "DC Flat", orderDate: "", receivedDate: "", supplier: "", invoiceNumber: "", price: "", remark: "",
   };
   h.api().createManualOffsetTooling(values);
@@ -797,7 +797,7 @@ test("Edit Prepress maps project master fields read-only and exposes only approv
     "order.mainData.colours", "order.mainData.varnish",
   ]) assert.match(modalSource, new RegExp(masterField.replaceAll(".", "\\.")));
   assert.match(modalSource, /const prepressStatuses: readonly Exclude<OffsetPrepressStatus, "">\[\] = \["Ready", "Waiting"\]/);
-  assert.match(modalSource, /validateOffsetPrepressValues\(values, "continue"\)/);
+  assert.match(modalSource, /validateOffsetPrepressValues\(values, action\)/);
   assert.match(modalSource, /modal-dialog modal-dialog-wide/);
   assert.match(detailsSource, /\["FG Qty", order\.offsetPrepress\.fgQuantity\]/);
 });
@@ -806,10 +806,9 @@ test("target queue Status columns use saved record status and the preceding-stag
   const tableSource = fs.readFileSync(path.resolve(__dirname, "../src/components/workflow/order-table.tsx"), "utf8");
   const stageSource = fs.readFileSync(path.resolve(__dirname, "../src/components/workflow/workflow-stage-view.tsx"), "utf8");
   assert.match(tableSource, /type QueueStatusPresentation = "tooling" \| "rubber" \| "material" \| "offset-prepress" \| "offset-material" \| "offset-tooling"/);
-  assert.match(tableSource, /order\.toolingOrders\.at\(-1\)\?\.status \?\? "needed"/);
-  assert.match(tableSource, /order\.rubberOrders\.at\(-1\)\?\.status \?\? "needed"/);
   assert.match(tableSource, /order\.materialRequests\.at\(-1\)\?\.status \?\? "draft"/);
-  assert.match(tableSource, /offsetToolingQueueStatus\(order\)/);
+  assert.match(tableSource, /offsetPreparationStatusLabel\(record.status\)/);
+  assert.match(tableSource, /offsetToolingStatusLabel\(order\)/);
   assert.doesNotMatch(tableSource, /offset-varnish/);
   assert.match(tableSource, /previousStageRemark/);
   assert.match(tableSource, /prepressStatusSummary/);

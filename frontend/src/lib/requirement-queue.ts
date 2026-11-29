@@ -5,7 +5,9 @@ import type {
   PreparationOrderKind,
   RequirementStatus,
   StandaloneRequirementKind,
+  WorkflowStage,
 } from "@/types/order";
+import { normalizePreparationOrderStatus, offsetPreparationStatusLabel } from "./offset-preparation-status";
 
 const preApprovalStages = new Set([
   "order",
@@ -24,17 +26,6 @@ const beforeIncomingPreparationIsSaved = new Set([
 // Requirement queues show the exact selection saved in their Status dropdown.
 // Keep this presentation mapping local to the queues so flat project statuses
 // remain compatible with existing dashboard and workflow screens.
-const requirementStatusLabels: Record<RequirementStatus, string> = {
-  needed: "Needed",
-  ordered: "Ordered",
-  received: "Received",
-  available: "Available / Existing",
-  on_hold: "On Hold",
-  repair: "Repair",
-  issue: "Issue / Reorder",
-  cancelled: "Cancelled",
-};
-
 const requirementStatusTones: Record<RequirementStatus, OrderStatusTone> = {
   needed: "warning",
   ordered: "info",
@@ -127,6 +118,32 @@ export function isInRequirementQueue(order: Order, kind: StandaloneRequirementKi
       : !(kind === "tooling" ? order.workflow.toolingForwarded : order.workflow.rubberForwarded));
 }
 
+const convertingQueueProcesses = {
+  "tooling-progress": ["Order Tooling", "Tooling Progress"],
+  "rubber-order-setting": ["Order Rubber", "Rubber Order Setting"],
+  "material-request": ["Request Material / Create MI", "Material Request / MI", "Material Request"],
+  "sample-progress": ["Sample Process", "Sample Progress"],
+} as const;
+
+/** Cancelled work stays searchable only in queues that belonged to this project. */
+export function hasCancelledConvertingQueueEntry(order: Order, stage: WorkflowStage) {
+  if (order.workflow.preparationType !== "converting" || order.workflow.currentStatus !== "cancelled") return false;
+  if (!Object.hasOwn(convertingQueueProcesses, stage)) return false;
+  const processes: readonly string[] = convertingQueueProcesses[stage as keyof typeof convertingQueueProcesses];
+  const kind = stage === "tooling-progress" ? "tooling" : stage === "rubber-order-setting" ? "rubber" : null;
+  if (kind && order.requirementBranch && order.requirementBranch !== kind) return false;
+  if (order.stage === stage || order.processHistory.some((event) => event.stage === stage || processes.includes(event.process))) return true;
+  if (stage === "sample-progress") return Boolean(order.sampleProgress?.length);
+
+  const cancelledFrom = order.processHistory.findLast((event) => event.process === "project_cancelled")?.stage;
+  const submitted = cancelledFrom ? !beforeIncomingPreparationIsSaved.has(cancelledFrom)
+    : order.processHistory.some((event) => event.process === "incoming_preparation");
+  if (stage === "material-request") return order.materialRequests.length > 0 || (submitted && order.workflow.materialRequested);
+  if (!kind) return false;
+  const records = kind === "tooling" ? order.toolingOrders : order.rubberOrders;
+  return records.length > 0 || (submitted && order.workflow.convertingRoute === "by_production" && selectedPreparationOrders(order).includes(kind));
+}
+
 /**
  * A project gets one initial Tooling/Rubber selection from Incoming Design.
  * Once that first detail exists, a later repeat order is deliberately entered
@@ -216,8 +233,8 @@ export function requirementQueueDisplay(order: Order, kind: StandaloneRequiremen
     return {
       ...order,
       process: kind === "tooling" ? "Order Tooling" : "Order Rubber",
-      status: requirementStatusLabels[latest.status],
-      tone: requirementStatusTones[latest.status],
+      status: offsetPreparationStatusLabel(latest.status),
+      tone: requirementStatusTones[normalizePreparationOrderStatus(latest.status)],
     };
   }
 

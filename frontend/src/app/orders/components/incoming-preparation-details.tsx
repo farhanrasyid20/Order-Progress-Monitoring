@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Icon } from "@/components/ui/icon";
 import { StandaloneRequirementModal } from "@/app/converting/components/standalone-requirement-modal";
 import { useWorkflowOrders } from "@/components/workflow/workflow-provider";
-import { isActiveProject } from "@/lib/active-project";
+import { canCancelProject, isActiveProject } from "@/lib/active-project";
 import { canUpdateDrawingStatus } from "@/lib/permissions";
 import { drawingStatusOptions, getDrawingStatus } from "@/lib/drawing-status";
 import { drawingDisplayName, drawingHref } from "@/lib/drawing-link";
@@ -147,7 +147,7 @@ export function IncomingPreparationDetails({ order, onCancel, onUpdatePreparatio
   });
   const canAddPreparationOrder = draft.route === "by_production" && draft.preparationOrders.length < preparationOrderOptions.length && !hasIncompleteRow;
   const isActiveOffset = isOffset && isActiveProject(order) && order.workflow.currentStatus !== "completed";
-  const canCancelProject = isOffset ? isActiveOffset : !isCancelled && isPreparation;
+  const canCancel = canCancelProject(order);
   const canUpdatePreparation = !isCancelled && isPreparation &&
     (isOffset ? isActiveOffset : !hasIncompleteRow && !missingRequirementDetails.length && hasChanges);
   const updateTitle = isCancelled ? "This project has already been cancelled"
@@ -266,7 +266,7 @@ export function IncomingPreparationDetails({ order, onCancel, onUpdatePreparatio
     <div className="incoming-detail-actions">
       <Badge tone={order.tone}>{finalPreparationStatus(order, draft)}</Badge>
       <button type="button" className="table-update-button" disabled={!canUpdatePreparation} title={updateTitle} onClick={persistDraft}><Icon name="save" size={14} /> Update</button>
-      <button type="button" className="table-cancel-button" disabled={!canCancelProject} title={canCancelProject ? "Cancel this project" : isCancelled ? "This project has already been cancelled" : isOffset ? "This project has already been completed" : "Only new incoming projects can be cancelled"} onClick={() => { if (canCancelProject) onCancel(order); }}><Icon name="close" size={14} /> Cancel</button>
+      <button type="button" className="table-cancel-button" disabled={!canCancel} title={canCancel ? "Cancel this project" : isCancelled ? "This project has already been cancelled" : "This project has already been completed"} onClick={() => { if (canCancel) onCancel(order); }}><Icon name="close" size={14} /> Cancel</button>
     </div>
 
     {requirementEditor ? <StandaloneRequirementModal kind={requirementEditor.kind} project={requirementEditor.order} initialRequirement={requirementFor(requirementEditor.kind)} saveImmediately={!isPreparation} hideReceivedDate onSaveRequirement={(requirement) => saveRequirementDetail(requirementEditor.kind, requirement)} onClose={() => setRequirementEditor(null)} /> : null}

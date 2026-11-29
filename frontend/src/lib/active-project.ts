@@ -7,6 +7,10 @@ export function isActiveProject(order: Order) {
   return order.stage !== "completed" && order.workflow.currentStatus !== "cancelled";
 }
 
+export function canCancelProject(order: Order) {
+  return isActiveProject(order) && order.workflow.currentStatus !== "completed";
+}
+
 /** Keeps completed and cancelled projects distinct when a project list is filtered. */
 export function matchesProjectVisibility(order: Order, visibility: ProjectVisibility) {
   if (visibility === "all") return true;

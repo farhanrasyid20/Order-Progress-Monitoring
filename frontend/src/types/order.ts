@@ -320,8 +320,8 @@ export type OffsetPreparationBranchRecord = {
 };
 
 /** Monitoring state for the submitted Offset Varnish branch only. */
-export type OffsetPreparationStatus = "not_ordered" | "ordered" | "received" | "cancelled";
-export type OffsetVarnishStatus = OffsetPreparationStatus | "Waiting" | "In Progress" | "Ready" | "Revision Required";
+export type OffsetPreparationStatus = "ordered" | "received" | "cancelled";
+export type OffsetVarnishStatus = OffsetPreparationStatus | "not_ordered" | "Waiting" | "In Progress" | "Ready" | "Revision Required";
 export type OffsetVarnishValues = {
   status: OffsetPreparationStatus | "";
   remark: string;
@@ -345,6 +345,8 @@ export type OffsetToolingValues = {
   priority: OffsetToolingPriority | "";
   machine: OffsetToolingMachine | "";
   orderDate: string;
+  /** Older records may omit this date. */
+  expectedDate?: string;
   receivedDate: string;
   supplier: string;
   invoiceNumber: string;
@@ -359,7 +361,7 @@ type LegacyOffsetToolingDimensions = {
 };
 
 export type OffsetToolingDraft = Omit<OffsetToolingValues, "status"> & LegacyOffsetToolingDimensions & {
-  status: OffsetPreparationStatus | RequirementStatus;
+  status: OffsetPreparationStatus | RequirementStatus | "not_ordered";
 };
 
 export type OffsetToolingLegacyRecord = OffsetToolingDraft & {

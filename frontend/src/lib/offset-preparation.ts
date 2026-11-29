@@ -30,7 +30,6 @@ export function createOffsetPreparationPlan(
         ...(values.tooling.draft ? { draft: {
           ...previousTooling?.draft,
           ...values.tooling.draft,
-          status: values.tooling.draft.status === "needed" ? defaultOffsetPreparationStatus : values.tooling.draft.status,
         } } : {}),
       },
     } : {}),

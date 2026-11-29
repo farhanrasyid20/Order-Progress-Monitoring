@@ -1,26 +1,21 @@
 import { formatRecordedAt } from "@/lib/detail-date";
 import { selectedPreparationOrders } from "@/lib/requirement-queue";
 import { OffsetProjectDetails } from "./offset-project-details";
-import type { Order, RequirementRecord, RequirementStatus, StandaloneRequirementKind } from "@/types/order";
+import { offsetPreparationStatusLabel } from "@/lib/offset-preparation-status";
+import type { Order, RequirementRecord, StandaloneRequirementKind } from "@/types/order";
 
-const statusLabels: Record<RequirementStatus, string> = {
-  needed: "Needed", ordered: "Ordered", received: "Received",
-  available: "Available / Existing", on_hold: "On Hold", repair: "Repair",
-  issue: "Issue / Reorder", cancelled: "Cancelled",
-};
-
-export function DetailGrid({ fields }: { fields: [string, string | null | undefined][] }) {
+export function DetailGrid({ fields }: { fields: [string, string | null | undefined, string?][] }) {
   return <dl className="incoming-detail-grid">
-    {fields.map(([label, value]) => <div key={label}>
-      <dt>{label}</dt><dd>{label === "Recorded At" ? formatRecordedAt(value) : value?.trim() || "-"}</dd>
+    {fields.map(([label, value, valueClassName]) => <div key={label}>
+      <dt>{label}</dt><dd className={valueClassName}>{label === "Recorded At" ? formatRecordedAt(value) : value?.trim() || "-"}</dd>
     </div>)}
   </dl>;
 }
 
-function RecordDetails({ record, kind }: { record: RequirementRecord; kind: StandaloneRequirementKind }) {
+function RecordDetails({ record, kind, cancelled = false }: { record: RequirementRecord; kind: StandaloneRequirementKind; cancelled?: boolean }) {
   return <DetailGrid fields={[
     [kind === "tooling" ? "Tooling Type" : "Requirement Type", record.requirementType],
-    ["Status", statusLabels[record.status] ?? record.status],
+    ["Status", cancelled ? "Cancelled" : offsetPreparationStatusLabel(record.status)],
     ["Order By / PIC", record.requestedBy],
     ["Order Date", record.orderDate],
     ["Expected Arrival Date", record.expectedDate],
@@ -56,7 +51,7 @@ export function RequirementDetails({ order, kind, showProject = true, showPrevio
     </section> : null}
     <section className="requirement-detail-section" aria-label={`${label} input details`}>
       <h3>{label} Details — Latest Input</h3>
-      {latest ? <RecordDetails record={latest} kind={kind} /> : (
+      {latest ? <RecordDetails record={latest} kind={kind} cancelled={order.workflow.currentStatus === "cancelled"} /> : (
         <div className="material-details-empty" role="status">
           <p>No {label.toLowerCase()} details have been recorded.</p>
         </div>
@@ -65,7 +60,7 @@ export function RequirementDetails({ order, kind, showProject = true, showPrevio
     {showPrevious && records.length > 1 ? <section className="requirement-detail-section">
       <h3>Previous {label} Inputs</h3>
       {records.slice(0, -1).reverse().map((record) => <details key={record.sequence} className="requirement-detail-version">
-        <summary>Input #{record.sequence} / {record.requirementType} / {statusLabels[record.status]}</summary>
+        <summary>Input #{record.sequence} / {record.requirementType} / {offsetPreparationStatusLabel(record.status)}</summary>
         <RecordDetails record={record} kind={kind} />
       </details>)}
     </section> : null}

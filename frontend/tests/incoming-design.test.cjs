@@ -429,6 +429,7 @@ test("Offset Preparation Check keeps legacy status-only and draft records neutra
     offsetToolingRecords: [{ id: "offset-tooling-1", status: "available" }],
   };
   assert.deepEqual(preparationChecks(base), [
+    { label: "Prepress", state: "empty" },
     { label: "Material / MI", state: "empty" },
     { label: "Tooling / Plate", state: "empty" },
     { label: "Block / Spot Varnish", state: "empty" },
@@ -443,11 +444,14 @@ test("Offset Preparation Check keeps legacy status-only and draft records neutra
     },
   };
   assert.deepEqual(preparationChecks(ready), [
+    { label: "Prepress", state: "empty" },
     { label: "Material / MI", state: "empty" },
     { label: "Tooling / Plate", state: "empty" },
     { label: "Block / Spot Varnish", state: "empty" },
   ]);
   assert.ok(!preparationChecks(ready).some((check) => check.label === "Req. Material"));
+  assert.deepEqual(preparationChecks({ ...ready, workflow: { ...ready.workflow, currentStatus: "cancelled" } }),
+    preparationChecks(ready).map(({ label }) => ({ label, state: "cancelled" })));
 });
 
 test("Offset Prepress queue renders its four saved statuses and prepress remark without badges", () => {

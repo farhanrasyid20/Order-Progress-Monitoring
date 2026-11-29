@@ -2,6 +2,7 @@
 
 import { OffsetStageView } from "../components";
 import type { QueueTableFilterConfig } from "@/components/workflow/workflow-stage-view";
+import { offsetQueueStatusFilter } from "@/lib/offset-queue";
 
 const pressFilters: QueueTableFilterConfig = {
   searchPlaceholder: "Search Sample Number, customer, product, machine, or colors...",
@@ -9,6 +10,7 @@ const pressFilters: QueueTableFilterConfig = {
   filters: [
     { key: "machine", label: "Machine", valuesFor: (orders) => orders.map((order) => order.mainData.printingMachine ?? ""), matches: (order, value) => order.mainData.printingMachine === value },
     { key: "printingSide", label: "Printing Side", valuesFor: (orders) => orders.map((order) => order.mainData.printingSide ?? ""), matches: (order, value) => order.mainData.printingSide === value },
+    offsetQueueStatusFilter("offset-press"),
   ],
 };
 

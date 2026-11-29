@@ -1,12 +1,14 @@
 import { DetailGrid } from "./requirement-details";
 import { OffsetProjectDetails } from "./offset-project-details";
 import { defaultOffsetPreparationStatus, offsetPreparationStatusLabel } from "@/lib/offset-preparation-status";
+import { hasValidOffsetVarnishCompletion } from "@/lib/offset-preparation";
 import type { Order } from "@/types/order";
 
 const valueOrDash = (value: string | undefined) => value?.trim() || "-";
 
 /** Read-only counterpart of the Varnish editor; no branch may be edited here. */
 export function OffsetVarnishDetails({ order }: { order: Order }) {
+  const cancelled = order.workflow.currentStatus === "cancelled";
   return <section className="requirement-detail-section" aria-label="Block / Spot Varnish Details">
     <h3>Block / Spot Varnish Details</h3>
     <OffsetProjectDetails order={order} />
@@ -15,7 +17,7 @@ export function OffsetVarnishDetails({ order }: { order: Order }) {
       ["Customer", valueOrDash(order.customer)], ["Description / Component", valueOrDash(order.mainData.component ?? order.product)],
       ["PIC", valueOrDash(order.pic)], ["Target Completion Date", valueOrDash(order.deadline)],
       ["Varnish Type", valueOrDash(order.mainData.varnish)], ["Lamination", valueOrDash(order.mainData.lamination)],
-      ["Coating Side", valueOrDash(order.mainData.coatingSide)], ["Varnish Status", offsetPreparationStatusLabel(order.offsetVarnish?.status ?? defaultOffsetPreparationStatus)],
+      ["Coating Side", valueOrDash(order.mainData.coatingSide)], ["Varnish Status", cancelled ? "Cancelled" : offsetPreparationStatusLabel(order.offsetVarnish?.status ?? defaultOffsetPreparationStatus), !cancelled && hasValidOffsetVarnishCompletion(order) ? "offset-preparation-status-complete" : undefined],
       ["Remark", valueOrDash(order.offsetVarnish?.remark)],
     ]} />
   </section>;

@@ -2,13 +2,21 @@
 
 import { WorkflowStageView } from "@/components/workflow/workflow-stage-view";
 import { OffsetMaterialRequestModal } from "./offset-material-request-modal";
+import { OffsetCompletedPreparationDialog } from "./offset-continue-confirmation";
+import { hasCurrentOffsetCompletion } from "@/lib/offset-readiness";
+import { offsetQueueStatusFilter } from "@/lib/offset-queue";
 import type { QueueTableFilterConfig } from "@/components/workflow/workflow-stage-view";
 
 const offsetMaterialFilters: QueueTableFilterConfig = {
   searchPlaceholder: "Search Sample Number, customer, product, material, or MI number...",
   matchesSearch: (order, query) => !query || [order.no, order.customer, order.product, order.material, order.mainData.boardQua, order.materialRequests.at(-1)?.miNumber].some((value) => value?.toLowerCase().includes(query)),
   filters: [
-    { key: "miStatus", label: "MI Status", valuesFor: (orders) => orders.map((order) => order.materialRequests.at(-1)?.status ?? ""), matches: (order, value) => order.materialRequests.at(-1)?.status === value },
+    offsetQueueStatusFilter("offset-material-request", {
+      key: "miStatus",
+      label: "MI Status",
+      labels: { draft: "Draft", requested: "Requested", released: "Released", received: "Received", on_hold: "On Hold", completed: "Completed", cancelled: "Cancelled" },
+      statusForRecord: (order) => order.materialRequests.at(-1)?.status ?? "draft",
+    }),
     { key: "material", label: "Material", valuesFor: (orders) => orders.map((order) => order.materialRequests.at(-1)?.material || order.material), matches: (order, value) => (order.materialRequests.at(-1)?.material || order.material) === value },
   ],
 };
@@ -25,9 +33,9 @@ export function OffsetMaterialRequestView() {
       queueTableFilters={offsetMaterialFilters}
       queueTitle="Offset Material Queue"
       queueCopy="Offset projects handed off from Prepress"
-      renderEditModal={({ order, onClose }) => (
-        <OffsetMaterialRequestModal order={order} onClose={onClose} />
-      )}
+      renderEditModal={({ order, onClose, onPreparationSaved }) => hasCurrentOffsetCompletion(order, "material")
+        ? <OffsetCompletedPreparationDialog onClose={onClose} />
+        : <OffsetMaterialRequestModal order={order} onClose={onClose} onSaved={onPreparationSaved} />}
     />
   );
 }

@@ -23,6 +23,8 @@ import { ArchiveProjectDetails } from "./archive-project-details";
 export type ProjectHistoryModalProps = {
   order: Order;
   onClose: () => void;
+  onEditPreparation?: () => void;
+  onToolingDraftSaved?: () => void;
   onPreparationUpdated?: () => void;
   offsetPreparationDetails?: "material" | "tooling" | "varnish" | "printing";
   requirementKind?: StandaloneRequirementKind;
@@ -88,7 +90,7 @@ function historyChange(record: ProcessHistoryRecord) {
 }
 
 /** Shared audit detail for records after they move beyond Incoming Design. */
-export function ProjectHistoryModal({ order, onClose, onPreparationUpdated, offsetPreparationDetails, requirementKind, materialRequest = false, sampleProgress = false, archiveDetails = false, offsetDetails = false, showOffsetPrepressPreparation = false }: ProjectHistoryModalProps) {
+export function ProjectHistoryModal({ order, onClose, onEditPreparation, onToolingDraftSaved, onPreparationUpdated, offsetPreparationDetails, requirementKind, materialRequest = false, sampleProgress = false, archiveDetails = false, offsetDetails = false, showOffsetPrepressPreparation = false }: ProjectHistoryModalProps) {
   const titleId = useId();
   const qcDetails = order.stage === "quality-control" && !archiveDetails && !requirementKind && !materialRequest && !sampleProgress && !offsetDetails;
   const faDetails = order.stage === "fa-report" && !archiveDetails && !requirementKind && !materialRequest && !sampleProgress && !offsetDetails;
@@ -163,7 +165,7 @@ export function ProjectHistoryModal({ order, onClose, onPreparationUpdated, offs
             </div>
           </div>
 
-          {prepressDetails ? <OffsetPrepressPreparationDetails order={order} onSubmitted={onPreparationUpdated} /> : null}
+          {prepressDetails ? <OffsetPrepressPreparationDetails order={order} onSubmitted={onPreparationUpdated} onToolingDraftSaved={onToolingDraftSaved} /> : null}
 
           {qcDetails || faDetails || readyDetails || decisionDetails ? <>
             <SampleProgressDetails order={order} fullProjectInformation />
@@ -173,7 +175,7 @@ export function ProjectHistoryModal({ order, onClose, onPreparationUpdated, offs
             {decisionDetails ? <SampleDecisionDetails order={order} /> : null}
           </> : <>
           {order.workflow.preparationType === "offset" && !standardOffsetDetails && !archiveDetails && !offsetDetails && !requirementKind && !materialRequest && !sampleProgress ? <OffsetProjectDetails order={order} /> : null}
-          {offsetVarnishDetails ? <OffsetVarnishDetails order={order} /> : standardOffsetDetails ? <OffsetPrepressDetails order={order} fullProjectInformation={archiveDetails} showMaterialRequest={offsetMaterialDetails || offsetPlateDetails} showPlate={offsetPlateDetails} showPress={offsetPressDetails || offsetQcDetails || offsetFaDetails || offsetReadyDetails || offsetDecisionDetails || offsetArchiveDetails} /> : offsetDetails ? <ArchiveProjectDetails order={order} offsetOnly /> : null}
+          {offsetVarnishDetails ? <OffsetVarnishDetails order={order} /> : standardOffsetDetails ? <OffsetPrepressDetails order={order} highlightPreparation={showOffsetPrepressPreparation ? "prepress" : offsetPreparationDetails === "material" ? "material" : undefined} fullProjectInformation={archiveDetails} showMaterialRequest={offsetMaterialDetails || offsetPlateDetails} showPlate={offsetPlateDetails} showPress={offsetPressDetails || offsetQcDetails || offsetFaDetails || offsetReadyDetails || offsetDecisionDetails || offsetArchiveDetails} /> : offsetDetails ? <ArchiveProjectDetails order={order} offsetOnly /> : null}
           {requirementKind ? <RequirementDetails order={order} kind={requirementKind} /> : null}
           {materialRequest && !offsetDetails && !offsetMaterialDetails ? <MaterialRequestDetails order={order} /> : null}
           {(archiveDetails && order.workflow.preparationType !== "offset") || sampleProgress || (order.requirementBranch && !archiveDetails && !offsetDetails && !requirementKind && !materialRequest) ? <SampleProgressDetails order={order} fullProjectInformation={archiveDetails} /> : null}
@@ -211,6 +213,7 @@ export function ProjectHistoryModal({ order, onClose, onPreparationUpdated, offs
         </div>
 
         <footer className="modal-actions history-modal-actions">
+          {onEditPreparation && <Button type="button" icon="pen" onClick={onEditPreparation}>Edit</Button>}
           <Button type="button" variant="secondary" onClick={onClose}>
             Close
           </Button>

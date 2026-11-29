@@ -60,7 +60,29 @@ function hasCompletedPrinting(order: Order) {
 }
 
 export function isOffsetQueueCompleted(order: Order, stage: OffsetQueueStage): boolean {
-  if (order.workflow.preparationType !== "offset") return false;
+  if (order.workflow.preparationType !== "offset" || order.workflow.currentStatus === "cancelled") return false;
   const step = offsetQueueSteps[stage];
   return step === "printing" ? hasCompletedPrinting(order) : evaluateOffsetReadiness(order).branches[step] === "ready";
+}
+
+export function offsetQueueStatusFilter(stage: OffsetQueueStage, {
+  key = "status", label = "Status", labels = { completed: "Completed", cancelled: "Cancelled" }, statusForRecord,
+}: {
+  key?: string;
+  label?: string;
+  labels?: Readonly<Record<string, string>>;
+  statusForRecord?: (order: Order) => string;
+} = {}) {
+  return {
+    key,
+    label,
+    valuesFor: () => Object.keys(labels),
+    preserveOrder: true,
+    labelForOption: (value: string) => labels[value],
+    matches: (order: Order, value: string) => {
+      if (order.workflow.currentStatus === "cancelled") return value === "cancelled";
+      if (value === "completed") return isOffsetQueueCompleted(order, stage);
+      return statusForRecord?.(order) === value;
+    },
+  };
 }

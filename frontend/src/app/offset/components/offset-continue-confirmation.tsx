@@ -1,27 +1,47 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
+import type { OffsetPreparationSaveAction } from "@/types/order";
 
-function OffsetContinueConfirmation({ onCancel, onConfirm }: { onCancel: () => void; onConfirm: () => void }) {
+function OffsetContinueConfirmation({ onCancel, onConfirm, message, title, closeBeforeConfirm }: {
+  onCancel: () => void;
+  onConfirm?: () => string | void;
+  message?: string;
+  title?: string;
+  closeBeforeConfirm?: boolean;
+}) {
   const titleId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
+  const [error, setError] = useState("");
   useEffect(() => { dialog.current?.showModal(); }, []);
-  const dismiss = (action: () => void) => {
+  const dismiss = () => {
     if (!dialog.current?.open) return;
     dialog.current.close();
-    action();
+    onCancel();
+  };
+  const confirm = () => {
+    if (!dialog.current?.open || !onConfirm) return;
+    if (closeBeforeConfirm) {
+      dismiss();
+      onConfirm();
+      return;
+    }
+    const saveError = onConfirm();
+    if (saveError) setError(saveError);
+    else dismiss();
   };
 
   return <dialog ref={dialog} role="alertdialog" className="modal-dialog offset-continue-dialog" aria-labelledby={titleId} aria-describedby={`${titleId}-message`}
     onKeyDown={(event) => { if (event.key === "Escape") event.stopPropagation(); }}
-    onCancel={(event) => { event.preventDefault(); dismiss(onCancel); }}>
-    <header className="modal-header"><h2 id={titleId}>Confirm submission</h2></header>
+    onCancel={(event) => { event.preventDefault(); dismiss(); }}>
+    <header className="modal-header"><h2 id={titleId}>{title ?? (onConfirm ? "Confirm submission" : "Unable to save")}</h2></header>
     <div className="modal-form">
-      <p id={`${titleId}-message`}>Are you sure you want to save and continue? Once submitted, this record will be locked and can no longer be edited.</p>
+      <p id={`${titleId}-message`}>{message ?? "Are you sure you want to save and continue? Once submitted, this record will be locked and can no longer be edited."}</p>
+      {error && <p className="project-save-error" role="alert">{error}</p>}
       <footer className="modal-actions">
-        <Button type="button" variant="secondary" autoFocus onClick={() => dismiss(onCancel)}>Cancel</Button>
-        <Button type="button" onClick={() => dismiss(onConfirm)}>Confirm</Button>
+        <Button type="button" variant={onConfirm ? "secondary" : "primary"} autoFocus onClick={dismiss}>{onConfirm ? "Cancel" : "OK"}</Button>
+        {onConfirm && <Button type="button" onClick={confirm}>Confirm</Button>}
       </footer>
     </div>
   </dialog>;
@@ -32,6 +52,53 @@ export function useOffsetContinueConfirmation(onConfirm: () => void) {
   const close = () => setOpen(false);
   return {
     requestConfirmation: () => setOpen(true),
-    confirmation: open ? <OffsetContinueConfirmation onCancel={close} onConfirm={() => { close(); onConfirm(); }} /> : null,
+    confirmation: open ? <OffsetContinueConfirmation onCancel={close} onConfirm={onConfirm} closeBeforeConfirm /> : null,
+  };
+}
+
+export function OffsetCompletedPreparationDialog({ onClose }: { onClose: () => void }) {
+  return <OffsetContinueConfirmation title="Record Locked" message="This record has already been completed and can no longer be edited." onCancel={onClose} />;
+}
+
+export function useOffsetPreparationSave({ canEdit, validate, persist, onClose, onSaved }: {
+  canEdit: boolean;
+  validate: (action: OffsetPreparationSaveAction) => string;
+  persist: (action: OffsetPreparationSaveAction) => string;
+  onClose: () => void;
+  onSaved?: (action: OffsetPreparationSaveAction) => void;
+}) {
+  const [popup, setPopup] = useState<{ message: string } | "confirm" | null>(null);
+  const finish = (action: OffsetPreparationSaveAction) => {
+    const error = validate(action) || persist(action);
+    if (error) return error;
+    onClose();
+    onSaved?.(action);
+  };
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (popup) return;
+    if (!canEdit) {
+      setPopup({ message: "This record can no longer be edited. Reopen Details to check its current status." });
+      return;
+    }
+    const action = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "continue" ? "continue" : "draft";
+    const invalidInput = event.currentTarget?.querySelector<HTMLInputElement>("input:invalid");
+    if (invalidInput) {
+      setPopup({ message: validate(action) || invalidInput.validationMessage });
+      return;
+    }
+    if (action === "continue") {
+      const error = validate(action);
+      setPopup(error ? { message: error } : "confirm");
+      return;
+    }
+    const error = finish(action);
+    if (error) setPopup({ message: error });
+  };
+  return {
+    handleSubmit,
+    dialog: popup && <OffsetContinueConfirmation onCancel={() => setPopup(null)}
+      onConfirm={popup === "confirm" ? () => finish("continue") : undefined}
+      message={popup === "confirm" ? undefined : popup.message} />,
   };
 }

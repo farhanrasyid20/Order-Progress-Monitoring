@@ -2,6 +2,7 @@
 
 import { OffsetStageView } from "../components";
 import type { QueueTableFilterConfig } from "@/components/workflow/workflow-stage-view";
+import { offsetQueueStatusFilter } from "@/lib/offset-queue";
 
 const prepressFilters: QueueTableFilterConfig = {
   searchPlaceholder: "Search Sample Number, customer, product, No. JO/PN, or Plate ID...",
@@ -9,6 +10,7 @@ const prepressFilters: QueueTableFilterConfig = {
   filters: [
     { key: "plateType", label: "Plate Type", valuesFor: (orders) => orders.map((order) => order.offsetPrepress?.plateType ?? ""), matches: (order, value) => order.offsetPrepress?.plateType === value },
     { key: "pic", label: "PIC", valuesFor: (orders) => orders.map((order) => order.offsetPrepress?.updatedBy || order.pic), matches: (order, value) => (order.offsetPrepress?.updatedBy || order.pic) === value },
+    offsetQueueStatusFilter("offset-prepress"),
   ],
 };
 

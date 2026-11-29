@@ -1,22 +1,19 @@
 "use client";
 
-import { defaultOffsetPreparationStatus, offsetPreparationStatusLabel, offsetToolingQueueStatus } from "@/lib/offset-preparation-status";
+import { defaultOffsetPreparationStatus, offsetPreparationStatusLabel, offsetToolingStatusLabel } from "@/lib/offset-preparation-status";
 
 import { DEFAULT_TABLE_PAGE_SIZE } from "@/components/ui/use-table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Icon } from "@/components/ui/icon";
 import { englishOffsetLabel } from "@/lib/offset-labels";
 import { offsetHandoffStatus } from "@/lib/offset-handoff-status";
-import { canEditOffsetVarnish } from "@/lib/offset-preparation";
-import { canEditOffsetPreparation, canEditOffsetPrinting } from "@/lib/offset-readiness";
-import type { MaterialRequestStatus, Order, RequirementStatus, StandaloneRequirementKind } from "@/types/order";
+import { canEditOffsetVarnish, hasValidOffsetVarnishCompletion } from "@/lib/offset-preparation";
+import { canRequestOffsetPreparationEdit, canEditOffsetPrinting } from "@/lib/offset-readiness";
+import { isOffsetQueueCompleted } from "@/lib/offset-queue";
+import type { MaterialRequestStatus, Order, StandaloneRequirementKind } from "@/types/order";
 
 type QueueStatusPresentation = "tooling" | "rubber" | "material" | "offset-prepress" | "offset-material" | "offset-tooling" | "varnish";
 
-const requirementStatusLabels: Record<RequirementStatus, string> = {
-  needed: "Needed", ordered: "Ordered", received: "Received", available: "Available / Existing",
-  on_hold: "On Hold", repair: "Repair", issue: "Issue / Reorder", cancelled: "Cancelled",
-};
 const materialStatusLabels: Record<MaterialRequestStatus, string> = {
   draft: "Draft", requested: "Requested", released: "Released", received: "Received", on_hold: "On Hold",
 };
@@ -62,12 +59,14 @@ function routeLabel(order: Order) {
 }
 
 function selectedQueueStatus(order: Order, presentation: QueueStatusPresentation) {
-  if (presentation === "tooling") return requirementStatusLabels[order.toolingOrders.at(-1)?.status ?? "needed"];
-  if (presentation === "rubber") return requirementStatusLabels[order.rubberOrders.at(-1)?.status ?? "needed"];
+  if (presentation === "tooling" || presentation === "rubber") {
+    const record = (presentation === "tooling" ? order.toolingOrders : order.rubberOrders).at(-1);
+    return record ? offsetPreparationStatusLabel(record.status) : "-";
+  }
   if (presentation === "material" || presentation === "offset-material") return materialStatusLabels[order.materialRequests.at(-1)?.status ?? "draft"];
-  if (presentation === "offset-tooling") return offsetPreparationStatusLabel(offsetToolingQueueStatus(order));
+  if (presentation === "offset-tooling") return offsetToolingStatusLabel(order);
   if (presentation === "varnish") return offsetPreparationStatusLabel(order.offsetVarnish?.status ?? defaultOffsetPreparationStatus);
-  return requirementStatusLabels.needed;
+  return "-";
 }
 
 function prepressStatusValue(value: string | undefined) {
@@ -124,6 +123,22 @@ export function OrderTable({
   const visibleOrders = compact ? orders.slice(0, DEFAULT_TABLE_PAGE_SIZE) : orders;
   const hasActions = Boolean(onEditOrder || onViewOrder);
   const queuePerson = (order: Order) => personForOrder(order)?.trim() || "-";
+  const editDisabled = (order: Order) => {
+    if (order.workflow.currentStatus === "cancelled") return true;
+    if (statusPresentation === "offset-tooling") return false;
+    if (statusPresentation === "varnish") return !canEditOffsetVarnish(order) && !hasValidOffsetVarnishCompletion(order);
+    if (statusPresentation === "offset-prepress") return !canRequestOffsetPreparationEdit(order, "prepress");
+    if (statusPresentation === "offset-material") return !canRequestOffsetPreparationEdit(order, "material");
+    return (offsetPrintingQueue || (order.stage === "offset-press" && order.workflow.preparationType === "offset")) && !canEditOffsetPrinting(order);
+  };
+  const hasPreparationCompletion = (order: Order) => {
+    if (order.workflow.currentStatus === "cancelled") return false;
+    if (statusPresentation === "offset-prepress") return isOffsetQueueCompleted(order, "offset-prepress");
+    if (statusPresentation === "offset-material") return isOffsetQueueCompleted(order, "offset-material-request");
+    if (statusPresentation === "offset-tooling") return isOffsetQueueCompleted(order, "offset-plate");
+    if (offsetPrintingQueue) return isOffsetQueueCompleted(order, "offset-press");
+    return statusPresentation === "varnish" && hasValidOffsetVarnishCompletion(order);
+  };
 
   const actionCell = (order: Order) => (
     <td>
@@ -144,11 +159,7 @@ export function OrderTable({
             className={editActionLabel && !queueLayout ? "button button-secondary" : "table-action"}
             aria-label={`${editActionLabel ?? "Edit"} ${order.no}`}
             title={editActionLabel ?? "Edit"}
-            disabled={(statusPresentation === "varnish" && !canEditOffsetVarnish(order)) ||
-              (statusPresentation === "offset-prepress" && !canEditOffsetPreparation(order, "prepress")) ||
-              (statusPresentation === "offset-material" && !canEditOffsetPreparation(order, "material")) ||
-              (statusPresentation === "offset-tooling" && !canEditOffsetPreparation(order, "tooling")) ||
-              ((offsetPrintingQueue || (order.stage === "offset-press" && order.workflow.preparationType === "offset")) && !canEditOffsetPrinting(order))}
+            disabled={editDisabled(order)}
             onClick={() => onEditOrder(order)}
           >
             <Icon name="pen" size={16} />
@@ -176,15 +187,20 @@ export function OrderTable({
           <th scope="col">Current Process</th><th scope="col">Customer &amp; Product</th>
           <th scope="col">{personLabel}</th><th scope="col">Deadline</th>
         </tr></thead>
-        <tbody>{visibleOrders.map(order => <tr key={`${order.id}-${order.materialRequestSource ?? "project"}`}>
+        <tbody>{visibleOrders.map(order => {
+          const completionClass = hasPreparationCompletion(order) ? "offset-preparation-status-complete" : undefined;
+          return <tr key={`${order.id}-${order.materialRequestSource ?? "project"}`}>
           {actionCell(order)}
-          <td className={statusPresentation ? "incoming-status-cell" : undefined}>{statusPresentation === "offset-prepress" ? <><div className="prepress-status-grid">{prepressStatusSummary(order).map(([label, status]) => <span key={label}>{label}: {status}</span>)}</div><span className="prepress-status-remark">{order.offsetPrepress?.remark?.trim() || "-"}</span></> : statusPresentation ? <><strong>{selectedQueueStatus(order, statusPresentation)}</strong><span>{previousStageRemark(order, statusPresentation)}</span></> : <Badge tone={order.tone}>{offsetHandoffStatus(order)}</Badge>}</td>
+          <td className={statusPresentation ? "incoming-status-cell" : undefined}>{order.workflow.currentStatus === "cancelled" ? <Badge tone="danger">Cancelled</Badge>
+            : statusPresentation === "offset-prepress" ? <><div className="prepress-status-grid">{prepressStatusSummary(order).map(([label, status]) => <span key={label} className={completionClass}>{label}: {status}</span>)}</div><span className="prepress-status-remark">{order.offsetPrepress?.remark?.trim() || "-"}</span></>
+            : statusPresentation ? <><strong className={completionClass}>{selectedQueueStatus(order, statusPresentation)}</strong><span>{previousStageRemark(order, statusPresentation)}</span></>
+            : offsetPrintingQueue && completionClass ? <strong className={completionClass}>Completed</strong> : <Badge tone={order.tone}>{offsetHandoffStatus(order)}</Badge>}</td>
           <td><strong className="order-number">{order.no}</strong>{order.requirementBranch ? <span>{order.requirementBranch === "tooling" ? "Tooling" : "Rubber"}</span> : null}</td>
           <td>{englishOffsetLabel(order.process)}</td>
           <td><strong>{order.customer}</strong><span>{order.product}</span></td>
           <td>{queuePerson(order)}</td>
           <td>{order.deadline}</td>
-        </tr>)}</tbody>
+        </tr>; })}</tbody>
       </table>
       {visibleOrders.length === 0 ? <div className="empty-state">
         <div><Icon name="search" /></div><h3>No orders found</h3><p>Try adjusting the search or filters.</p>

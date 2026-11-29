@@ -1,13 +1,13 @@
 ﻿"use client";
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { offsetPreparationStatusOptions, preparationOrderFormStatus } from "@/lib/offset-preparation-status";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { useWorkflowOrders } from "@/components/workflow/workflow-provider";
 import { canRecordConvertingRequirement } from "@/lib/requirement-queue";
 import type {
   ProjectPriority,
-  RequirementStatus,
   StandaloneRequirementKind,
   Order,
   RequirementUpdateValues,
@@ -48,17 +48,6 @@ const rubberTypes = [
   "MC Check",
 ] as const;
 
-const requirementStatuses: readonly { value: RequirementStatus; label: string }[] = [
-  { value: "needed", label: "Needed" },
-  { value: "ordered", label: "Ordered" },
-  { value: "received", label: "Received" },
-  { value: "available", label: "Available / Existing" },
-  { value: "on_hold", label: "On Hold" },
-  { value: "repair", label: "Repair" },
-  { value: "issue", label: "Issue / Reorder" },
-  { value: "cancelled", label: "Cancelled" },
-];
-
 const priorityOptions: readonly ProjectPriority[] = ["High", "Medium", "Low"];
 type RequirementEntryMode = "existing" | "manual";
 
@@ -94,7 +83,7 @@ export function StandaloneRequirementModal({
   const [requestedBy, setRequestedBy] = useState(initialRequirement?.requestedBy ?? (project?.pic === "-" ? "" : project?.pic ?? ""));
   const [deadline, setDeadline] = useState("");
   const [requirementType, setRequirementType] = useState<string>(initialRequirement?.requirementType ?? requirementTypes[0]);
-  const [status, setStatus] = useState<RequirementStatus>(initialRequirement?.status ?? "needed");
+  const [status, setStatus] = useState(() => preparationOrderFormStatus(initialRequirement?.status));
   const [orderDate, setOrderDate] = useState(initialRequirement?.orderDate ?? "");
   const [expectedDate, setExpectedDate] = useState(initialRequirement?.expectedDate ?? "");
   const [arrivalDate, setArrivalDate] = useState(initialRequirement?.arrivalDate ?? "");
@@ -112,12 +101,13 @@ export function StandaloneRequirementModal({
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [onClose]);
 
-  const canContinue = status === "received" || status === "available";
+  const canContinue = status === "received";
   // Incoming Design saves a preparation-order detail before the plan itself is persisted.
   const requiresIncomingDetailDates = Boolean(onSaveRequirement);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!status) { setError("Select a status."); return; }
 
     if (usesExistingProject) {
       if (!selectedProject || (!project && !eligibleProjects.some((order) => order.id === selectedProject.id)) || selectedProject.workflow.currentStatus === "cancelled") {
@@ -295,9 +285,11 @@ export function StandaloneRequirementModal({
               <span>Status</span>
               <select
                 value={status}
-                onChange={(event) => setStatus(event.target.value as RequirementStatus)}
+                required
+                onChange={(event) => setStatus(preparationOrderFormStatus(event.target.value))}
               >
-                {requirementStatuses.map((option) => (
+                {!status && <option value="" disabled>Select Status</option>}
+                {offsetPreparationStatusOptions.map((option) => (
                   <option key={option.value} value={option.value}>
                     {option.label}
                   </option>
@@ -378,7 +370,7 @@ export function StandaloneRequirementModal({
               title={
                 canContinue
                   ? undefined
-                  : "Status must be Received or Available to continue"
+                  : "Status must be Received to continue"
               }
               onClick={() => {
                 submitMode.current = "continue";

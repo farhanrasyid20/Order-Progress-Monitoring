@@ -1,7 +1,8 @@
 "use client";
 
 import type { OffsetToolingRecord, Order } from "@/types/order";
-import { offsetPreparationStatusLabel, offsetToolingQueueStatus } from "@/lib/offset-preparation-status";
+import { offsetToolingStatusLabel } from "@/lib/offset-preparation-status";
+import { isOffsetQueueCompleted } from "@/lib/offset-queue";
 import { DetailGrid } from "./requirement-details";
 
 /** Read-only companion to the Offset Tooling / Plate form. */
@@ -29,8 +30,8 @@ export function OffsetToolingDetails({ order }: { order: Order }) {
       ["Description", component], ["Material", material],
       ["Imposition / UP", imposition], ["Gramatur", tooling.grammage],
       ["Priority", tooling.priority], ["PIC", pic], ["Machine", tooling.machine],
-      ["Status", offsetPreparationStatusLabel(offsetToolingQueueStatus(order))],
-      ["Order Date", tooling.orderDate], ["Received Date", tooling.receivedDate],
+      ["Status", order.workflow.currentStatus === "cancelled" ? "Cancelled" : offsetToolingStatusLabel(order), isOffsetQueueCompleted(order, "offset-plate") ? "offset-preparation-status-complete" : undefined],
+      ["Order Date", tooling.orderDate], ["Expected Date", tooling.expectedDate], ["Received Date", tooling.receivedDate],
       ["Supplier", tooling.supplier], ["Invoice Number", tooling.invoiceNumber],
       ["Price", tooling.price], ["Remark", tooling.remark],
       ["Recorded At", tooling.recordedAt], ["Updated By", tooling.updatedBy],

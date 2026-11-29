@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useState } from "react";
 import { useWorkflowOrders } from "@/components/workflow/workflow-provider";
 import { canEditOffsetPreparation, offsetPreparationSnapshot, validateOffsetPrepressValues } from "@/lib/offset-readiness";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
-import { useOffsetContinueConfirmation } from "./offset-continue-confirmation";
+import { useOffsetPreparationSave } from "./offset-continue-confirmation";
 import type { OffsetPlateType, OffsetPreparationSaveAction, OffsetPrepressStatus, OffsetPrepressValues, Order } from "@/types/order";
 
 const plateTypes: readonly OffsetPlateType[] = ["", "GTO54", "CD102", "SM102", "SUMITOMO"];
@@ -15,7 +15,7 @@ function savedStatus(value: string | undefined): OffsetPrepressStatus {
   return value === "Ready" || value === "Waiting" ? value : "";
 }
 
-export function OffsetPrepressModal({ order, onClose }: { order: Order; onClose: () => void }) {
+export function OffsetPrepressModal({ order, onClose, onSaved }: { order: Order; onClose: () => void; onSaved?: (action: OffsetPreparationSaveAction) => void }) {
   const titleId = useId();
   const { orders, saveOffsetPrepress } = useWorkflowOrders();
   const [snapshot] = useState(() => offsetPreparationSnapshot(order, "prepress"));
@@ -34,10 +34,6 @@ export function OffsetPrepressModal({ order, onClose }: { order: Order; onClose:
     ink: savedStatus(saved?.ink),
     remark: saved?.remark ?? "",
   });
-  const [validationError, setValidationError] = useState("");
-  const draftError = validateOffsetPrepressValues(values, "draft");
-  const continueError = validateOffsetPrepressValues(values, "continue");
-  const actionError = validationError || (canEdit ? continueError : "");
 
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -49,26 +45,15 @@ export function OffsetPrepressModal({ order, onClose }: { order: Order; onClose:
 
   const update = <Key extends keyof OffsetPrepressValues>(key: Key, value: OffsetPrepressValues[Key]) => {
     setValues((current) => ({ ...current, [key]: value }));
-    setValidationError("");
   };
 
-  const persist = (action: OffsetPreparationSaveAction) => {
-    const error = (action === "continue" ? continueError : draftError) || saveOffsetPrepress(order.id, values, action, snapshot);
-    if (error) {
-      setValidationError(error);
-      return;
-    }
-    onClose();
-  };
-  const { requestConfirmation, confirmation } = useOffsetContinueConfirmation(() => persist("continue"));
-
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!canEdit) return;
-    const action = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "continue" ? "continue" : "draft";
-    if (action === "continue" && !continueError) requestConfirmation();
-    else persist(action);
-  };
+  const { handleSubmit, dialog } = useOffsetPreparationSave({
+    canEdit,
+    validate: (action) => validateOffsetPrepressValues(values, action),
+    persist: (action) => saveOffsetPrepress(order.id, values, action, snapshot),
+    onClose,
+    onSaved,
+  });
 
   return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => {
     if (event.target === event.currentTarget) onClose();
@@ -84,7 +69,7 @@ export function OffsetPrepressModal({ order, onClose }: { order: Order; onClose:
         </button>
       </header>
 
-      <form className="modal-form" onSubmit={handleSubmit}>
+      <form className="modal-form" onSubmit={handleSubmit} noValidate>
         <div className="project-form-section-heading"><h3>Project Information</h3></div>
         <div className="modal-form-grid">
           <label className="modal-field"><span>Sample Number</span><input value={order.no} disabled /></label>
@@ -102,17 +87,16 @@ export function OffsetPrepressModal({ order, onClose }: { order: Order; onClose:
         </div>
         <div className="project-form-section-heading prepress-status-section-heading"><h3>Prepress Status</h3></div>
         <div className="modal-form-grid">
-          {(["proofColor", "plot", "plate", "ink"] as const).map((field) => <label className="modal-field" key={field}><span>{({ proofColor: "Proof Color", plot: "Plot", plate: "Plate", ink: "Ink" }[field])} <b className="project-form-required">*</b></span><select value={values[field]} disabled={!canEdit} aria-invalid={Boolean(validationError) && !values[field]} onChange={(event) => { update(field, event.target.value as OffsetPrepressStatus); setValidationError(""); }}><option value="">Select status...</option>{prepressStatuses.map((status) => <option key={status} value={status}>{status}</option>)}</select></label>)}
-          <label className="modal-field modal-field-full"><span>Remark</span><textarea value={values.remark} disabled={!canEdit} aria-invalid={Boolean(validationError) && (values.proofColor === "Waiting" || values.plot === "Waiting" || values.plate === "Waiting" || values.ink === "Waiting")} placeholder="Enter prepress notes or explain any preparation issues..." rows={3} onChange={(event) => { update("remark", event.target.value); setValidationError(""); }} /></label>
+          {(["proofColor", "plot", "plate", "ink"] as const).map((field) => <label className="modal-field" key={field}><span>{({ proofColor: "Proof Color", plot: "Plot", plate: "Plate", ink: "Ink" }[field])} <b className="project-form-required">*</b></span><select value={values[field]} disabled={!canEdit} onChange={(event) => { update(field, event.target.value as OffsetPrepressStatus); }}><option value="">Select status...</option>{prepressStatuses.map((status) => <option key={status} value={status}>{status}</option>)}</select></label>)}
+          <label className="modal-field modal-field-full"><span>Remark</span><textarea value={values.remark} disabled={!canEdit} placeholder="Enter prepress notes or explain any preparation issues..." rows={3} onChange={(event) => { update("remark", event.target.value); }} /></label>
         </div>
-        {actionError ? <p className="project-save-error" role={validationError ? "alert" : "status"}>{actionError}</p> : null}
         <footer className="modal-actions">
           <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" value="draft" variant="secondary" disabled={!canEdit || Boolean(draftError)}>Save Draft</Button>
-          <Button type="submit" value="continue" icon="arrow" disabled={!canEdit || Boolean(continueError)}>Save &amp; Continue</Button>
+          <Button type="submit" value="draft" variant="secondary">Save Draft</Button>
+          <Button type="submit" value="continue" icon="arrow">Save &amp; Continue</Button>
         </footer>
       </form>
-      {confirmation}
+      {dialog}
     </section>
   </div>;
 }

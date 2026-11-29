@@ -2,7 +2,7 @@
 
 import { Icon } from "@/components/ui/icon";
 
-export type QueueFilterControl = { key: string; label: string; options: readonly string[] };
+export type QueueFilterControl = { key: string; label: string; options: readonly string[]; labelForOption?: (option: string) => string };
 
 export type QueueTableFiltersProps = {
   query: string;
@@ -19,7 +19,7 @@ export function QueueTableFilters({ query, searchPlaceholder, controls, values, 
     <label className="search-field"><Icon name="search" /><input value={query} onChange={(event) => onQueryChange(event.target.value)} placeholder={searchPlaceholder} aria-label="Search queue" /></label>
     {controls.map((control) => <select key={control.key} value={values[control.key] ?? ""} onChange={(event) => onValueChange(control.key, event.target.value)} aria-label={`Filter by ${control.label}`}>
       <option value="">{control.label}: All</option>
-      {control.options.map((option) => <option key={option} value={option}>{option}</option>)}
+      {control.options.map((option) => <option key={option} value={option}>{control.labelForOption?.(option) ?? option}</option>)}
     </select>)}
   </div>;
 }

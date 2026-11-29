@@ -13,9 +13,9 @@ const offsetNextStepLabels = {
   varnish: "Block / Spot Varnish",
 } as const;
 
-export function MaterialRequestRecordDetails({ record }: { record: MaterialRequestRecord }) {
-  const fields: [string, string | null | undefined][] = [
-    ["MI Number", record.miNumber], ["MI Status", statusLabels[record.status] ?? record.status],
+export function MaterialRequestRecordDetails({ record, completed = false, cancelled = false }: { record: MaterialRequestRecord; completed?: boolean; cancelled?: boolean }) {
+  const fields: [string, string | null | undefined, string?][] = [
+    ["MI Number", record.miNumber], ["MI Status", cancelled ? "Cancelled" : statusLabels[record.status] ?? record.status, completed && !cancelled ? "offset-preparation-status-complete" : undefined],
     ["Requested By", record.requestedBy], ["Request Date", record.requestDate],
     ["Material", record.material], ["Quantity", record.quantity],
     ["Unit", record.unit], ["Remark", record.remark],
@@ -47,7 +47,7 @@ export function MaterialRequestDetails({ order, allSources = false, fullProjectI
       <h3>Material Request / MI Details - Latest Input</h3>
       {latestRecords.length ? latestRecords.map((record) => <div className="material-input-details" key={record.sequence}>
         {record.source ? <h3>{record.source === "tooling" ? "Tooling" : "Rubber"}</h3> : null}
-        <MaterialRequestRecordDetails record={record} />
+        <MaterialRequestRecordDetails record={record} cancelled={order.workflow.currentStatus === "cancelled"} />
       </div>) :
         <div className="material-details-empty" role="status">
           <p>No material request details have been recorded.</p>

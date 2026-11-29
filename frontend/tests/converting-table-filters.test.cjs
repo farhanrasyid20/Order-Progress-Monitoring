@@ -134,7 +134,6 @@ function makeOrder(overrides = {}) {
 }
 
 const requirementOptions = [
-  { value: "needed", label: "Needed" },
   { value: "ordered", label: "Ordered" },
   { value: "received", label: "Received" },
   { value: "available", label: "Available / Existing" },
@@ -169,8 +168,8 @@ test("Converting status cards use all saved categories, All, active toggles, and
   assert.equal(buttons.find((button) => buttonLabel(button) === "Ordered").props["aria-pressed"], true);
   buttons.find((button) => buttonLabel(button) === "Ordered").props.onClick();
   assert.equal(selected, "");
-  buttons.find((button) => buttonLabel(button) === "Needed").props.onClick();
-  assert.equal(selected, "needed");
+  buttons.find((button) => buttonLabel(button) === "Cancelled").props.onClick();
+  assert.equal(selected, "cancelled");
   buttons.find((button) => buttonLabel(button) === "All").props.onClick();
   assert.equal(selected, "");
 
@@ -254,11 +253,11 @@ test("WorkflowStageView combines unpaginated search, PIC, and record status filt
   assert.match(source, /setQuery\(value\);[\s\S]*resetPage\(\)/);
   assert.match(source, /setPic\(value\);[\s\S]*resetPage\(\)/);
   assert.match(source, /setRecordStatus\(value\);[\s\S]*resetPage\(\)/);
-  assert.match(source, /order\.toolingOrders\.at\(-1\)\?\.status/);
-  assert.match(source, /order\.rubberOrders\.at\(-1\)\?\.status/);
+  assert.match(source, /normalizePreparationOrderStatus\(record.status\)/);
   assert.match(source, /order\.materialRequests\.at\(-1\)\?\.status/);
   assert.match(source, /order\.sampleProgress\?\.at\(-1\)\?\.pic/);
   assert.match(source, /convertingTableFilter !== "sample"/);
+  assert.match(source, /if \(kind === "tooling" \|\| kind === "rubber"\) return convertingRequirementStatusOptions/);
 
   const statusFunction = source.slice(source.indexOf("function recordStatusFor"), source.indexOf("function recordPicFor"));
   assert.doesNotMatch(statusFunction, /notes/);

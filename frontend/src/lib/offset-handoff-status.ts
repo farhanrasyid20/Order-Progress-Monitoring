@@ -31,6 +31,7 @@ function handoffRemarkFromHistory(order: Order): string | undefined {
 
 /** Shared Status source for both Offset queue tables and Details modals. */
 export function offsetHandoffStatus(order: Order) {
+  if (order.workflow.currentStatus === "cancelled") return "Cancelled";
   if (order.workflow.preparationType !== "offset" || !offsetStages.has(order.stage)) {
     return order.status;
   }

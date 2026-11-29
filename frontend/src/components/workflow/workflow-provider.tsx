@@ -11,11 +11,12 @@ import {
   type ReactNode,
 } from "react";
 import { matchesOrder } from "@/lib/requirement-branches";
+import { canCancelProject } from "@/lib/active-project";
 import { orders as initialOrders } from "@/data/orders";
 import { canUpdateDrawingStatus } from "@/lib/permissions";
 import { drawingStatusOptions, getDrawingStatus } from "@/lib/drawing-status";
 import { canRecordConvertingRequirement, isParallelPreparationPending, isParallelPreparationComplete, isInRequirementQueue, materialRequestQueueEntries } from "@/lib/requirement-queue";
-import { defaultOffsetPreparationStatus, isOffsetPreparationStatus, offsetToolingStatus } from "@/lib/offset-preparation-status";
+import { defaultOffsetPreparationStatus, isOffsetPreparationStatus, normalizePreparationOrderStatus } from "@/lib/offset-preparation-status";
 import {
   appendOffsetPreparationRecords,
   canEditOffsetVarnish,
@@ -44,12 +45,14 @@ import {
   isOffsetPrintingHandoff,
   isOffsetPrepressReady,
   isOffsetToolingReady,
+  normalizeOffsetToolingPrice,
   offsetCompletionSteps,
   offsetMaterialName,
   offsetPlanSnapshot,
   offsetPreparationFingerprint,
   offsetPreparationRecord,
   offsetPreparationSnapshot,
+  offsetToolingEditAccess,
   lockedOffsetReadinessMasterFields,
   validateOffsetMaterialValues,
   validateOffsetPreparationSubmission,
@@ -275,8 +278,8 @@ export type WorkflowOrdersContextValue = {
   ) => void;
   submitDrawing: (orderNo: string, values: DrawingSubmission) => void;
   completeDesignDecision: (orderNo: string, decision: DesignDecision) => void;
-  cancelIncomingProject: (orderNo: string, reason: string) => string;
-  cancelProject: (orderNo: string, reason: string) => void;
+  cancelIncomingProject: (orderId: string, reason: string) => string;
+  cancelProject: (orderId: string, reason: string) => void;
   updateOrder: (orderNo: string, values: Partial<OrderFormValues>) => void;
   saveToolingRequirement: (
     orderNo: string,
@@ -310,8 +313,8 @@ export type WorkflowOrdersContextValue = {
   /** Submits all selected branches together and opens the MI queue. */
   submitOffsetMaterialPreparation: (projectId: string, values: OffsetPreparationSubmission, expectedSnapshot: string) => string;
   saveOffsetTooling: OffsetPreparationSave<OffsetToolingValues>;
-  createOffsetTooling: (orderNo: string, values: OffsetToolingValues) => void;
-  updateOffsetTooling: (orderNo: string, toolingId: string, values: OffsetToolingValues) => void;
+  createOffsetTooling: (orderNo: string, values: OffsetToolingValues) => string;
+  updateOffsetTooling: (orderNo: string, toolingId: string, values: OffsetToolingValues, snapshot?: string) => string;
   createManualOffsetTooling: (values: ManualOffsetToolingValues) => void;
   updateManualOffsetTooling: (toolingId: string, values: ManualOffsetToolingValues) => void;
   completeSampleDecision: (orderNo: string, decision: "approve" | "revision" | "cancel", pic: string, notes: string) => void;
@@ -915,6 +918,7 @@ function moveToStageWithActor(
   stage: WorkflowStage,
   options: { preserveStatus?: boolean; actor: string; timestamp?: string; event?: { process: string; changeSummary: string } },
 ): Order {
+  if (order.workflow.currentStatus === "cancelled") return order;
   if (stage === "sample-progress" && isParallelPreparationPending(order) && !isParallelPreparationComplete(order)) return order;
   const isOffset = order.workflow.preparationType === "offset";
   if (isOffsetWorkflowStage(stage) && !isOffset) return order;
@@ -1003,10 +1007,12 @@ export function normalizePersistedOrder(order: Order): Order {
   )];
 
   const savedToolingRecords = order.offsetToolingRecords ?? [];
+  const toolingPlan = order.offsetPreparationPlan?.tooling;
+  const toolingDraft = toolingPlan?.draft;
   const offsetToolingRecords = savedToolingRecords.length
-    ? savedToolingRecords.map((record) => ({ ...record, status: record.status ?? defaultOffsetPreparationStatus }))
+    ? savedToolingRecords.map((record) => ({ ...record, status: normalizePreparationOrderStatus(record.status) }))
     : order.offsetTooling
-      ? [{ ...order.offsetTooling, status: order.offsetTooling.status ?? defaultOffsetPreparationStatus, id: `legacy-offset-tooling-${order.id}` }]
+      ? [{ ...order.offsetTooling, status: normalizePreparationOrderStatus(order.offsetTooling.status), id: `legacy-offset-tooling-${order.id}` }]
       : [];
   const offsetToolingId = offsetToolingRecords.some((record) => record.id === order.offsetToolingId)
     ? order.offsetToolingId
@@ -1014,15 +1020,19 @@ export function normalizePersistedOrder(order: Order): Order {
 
   return {
     ...order,
-    toolingOrders: order.toolingOrders ?? [],
-    rubberOrders: order.rubberOrders ?? [],
+    toolingOrders: (order.toolingOrders ?? []).map((record) => ({ ...record, status: normalizePreparationOrderStatus(record.status) })),
+    rubberOrders: (order.rubberOrders ?? []).map((record) => ({ ...record, status: normalizePreparationOrderStatus(record.status) })),
     materialRequests: order.materialRequests ?? [],
     offsetSpks: order.offsetSpks ?? [],
     offsetToolingRecords,
     offsetToolingId,
+    ...(order.offsetTooling && { offsetTooling: { ...order.offsetTooling, status: normalizePreparationOrderStatus(order.offsetTooling.status) } }),
+    ...(order.offsetPreparationPlan && toolingPlan && toolingDraft && { offsetPreparationPlan: {
+      ...order.offsetPreparationPlan, tooling: { ...toolingPlan, draft: { ...toolingDraft, status: normalizePreparationOrderStatus(toolingDraft.status) } },
+    } }),
     offsetVarnish: order.offsetVarnish ? {
       ...order.offsetVarnish,
-      status: order.offsetVarnish.status ?? defaultOffsetPreparationStatus,
+      status: normalizePreparationOrderStatus(order.offsetVarnish.status),
       remark: order.offsetVarnish.remark ?? "",
     } : undefined,
     workflow: {
@@ -1118,6 +1128,7 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
     change: (current: Order[]) => Order[] | string,
     label = "Project data",
     projectId?: string,
+    projectScope?: (order: Order) => boolean,
   ): string => {
     if (!storageReady) return "Project data is still loading. Try again.";
     const current = latestOrders.current;
@@ -1130,7 +1141,10 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
       const persistedById = new Map(persisted.map((order) => [order.id, order]));
       const isCurrent = (order: Order) => JSON.stringify(order) === JSON.stringify(persistedById.get(order.id));
 
-      if (storageChanged && projectId) {
+      if (storageChanged && projectScope) {
+        const scoped = current.filter(projectScope);
+        if (scoped.length !== persisted.filter(projectScope).length || !scoped.every(isCurrent)) return storageConflict;
+      } else if (storageChanged && projectId) {
         const expected = current.find((order) => matchesOrder(order, projectId));
         if (!expected || !isCurrent(expected)) return storageConflict;
       }
@@ -1369,6 +1383,7 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
         const mainData = createStandaloneRequirementMainData(code, values);
         const requirement = {
           ...values.requirement,
+          status: normalizePreparationOrderStatus(values.requirement.status),
           sequence: 1,
         };
         const kindLabel = kind === "tooling" ? "Tooling" : "Rubber";
@@ -1458,27 +1473,30 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
             : [];
           let prepared = applyIncomingPreparation(order, values, currentUserName);
           if (selections.includes("tooling") && values.toolingRequirement) {
+            const status = normalizePreparationOrderStatus(values.toolingRequirement.status);
             prepared = appendHistory({
               ...prepared,
               toolingOrders: [...prepared.toolingOrders, {
                 ...values.toolingRequirement,
+                status,
                 sequence: prepared.toolingOrders.length + 1,
               }],
             }, {
               process: "tooling_requirement",
-              status: values.toolingRequirement.status,
+              status,
               user: currentUserName,
               changeSummary: "Tooling requirement added from Incoming Design.",
               remark: values.toolingRequirement.remark,
             });
           }
           if (selections.includes("rubber") && values.rubberRequirement) {
+            const status = normalizePreparationOrderStatus(values.rubberRequirement.status);
             prepared = appendHistory({
               ...prepared,
-              rubberOrders: [...prepared.rubberOrders, { ...values.rubberRequirement, sequence: prepared.rubberOrders.length + 1 }],
+              rubberOrders: [...prepared.rubberOrders, { ...values.rubberRequirement, status, sequence: prepared.rubberOrders.length + 1 }],
             }, {
               process: "rubber_requirement",
-              status: values.rubberRequirement.status,
+              status,
               user: currentUserName,
               changeSummary: "Rubber requirement added from Incoming Design.",
               remark: values.rubberRequirement.remark,
@@ -1501,6 +1519,7 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
       kind: PreparationOrderKind,
       values: RequirementUpdateValues,
     ) => {
+      values = { ...values, status: normalizePreparationOrderStatus(values.status) };
       setOrders((currentOrders) =>
         currentOrders.map((order) => {
           if (
@@ -1598,21 +1617,21 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
     [currentUserName, moveToStage, setOrders],
   );
 
-  const cancelIncomingProject = useCallback((orderNo: string, reason: string) => {
+  const cancelIncomingProject = useCallback((orderId: string, reason: string) => {
     const cancellationReason = reason.trim();
 
     if (!cancellationReason) return "Cancellation reason is required.";
 
-    return commitOrders((currentOrders) =>
-      currentOrders.map((order) => {
-        if (
-          !matchesOrder(order, orderNo) ||
-          order.workflow.currentStatus === "cancelled"
-        ) {
-          return order;
-        }
-
-        const updatedAt = new Date().toISOString();
+    const selected = latestOrders.current.find((order) => order.id === orderId);
+    if (!selected) return "Project could not be found.";
+    const projectId = selected.sourceProjectId ?? selected.id;
+    const belongsToProject = (order: Order) => order.id === projectId || order.sourceProjectId === projectId;
+    return commitOrders((currentOrders) => {
+      const project = currentOrders.find((order) => order.id === projectId) ?? selected;
+      if (!canCancelProject(project)) return "This project has already been closed.";
+      const updatedAt = new Date().toISOString();
+      return currentOrders.map((order) => {
+        if (!belongsToProject(order) || order.workflow.currentStatus === "cancelled") return order;
 
         return {
           ...order,
@@ -1630,6 +1649,7 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
             ...order.processHistory,
             {
               process: "project_cancelled",
+              stage: order.stage,
               status: "cancelled",
               date: updatedAt,
               user: currentUserName,
@@ -1639,9 +1659,8 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
           ],
           updatedAt,
         };
-      }),
-      "Project cancellation", orderNo,
-    );
+      });
+    }, "Project cancellation", undefined, belongsToProject);
   }, [currentUserName, commitOrders]);
 
   const editProject = useCallback((orderNo: string, values: ProjectFormValues) => {
@@ -1752,6 +1771,7 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
       continueWorkflow: boolean,
       saveMode: "draft" | "repeat" = "repeat",
     ) => {
+      values = { ...values, status: normalizePreparationOrderStatus(values.status) };
       setOrders((currentOrders) =>
         currentOrders.map((order) => {
           const isInitialQueueTask = isInRequirementQueue(order, "tooling");
@@ -1841,6 +1861,7 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
       continueWorkflow: boolean,
       saveMode: "draft" | "repeat" = "repeat",
     ) => {
+      values = { ...values, status: normalizePreparationOrderStatus(values.status) };
       setOrders((currentOrders) =>
         currentOrders.map((order) => {
           const isInitialQueueTask = isInRequirementQueue(order, "rubber");
@@ -2033,7 +2054,10 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
     if (action !== "draft" && action !== "continue") return "Select a save action.";
 
     return offsetPreparationError(commitOffsetPreparation(projectId, label, (order, timestamp) => {
-      if (!canEditOffsetPreparation(order, step)) return label + " cannot be edited at this stage.";
+      if (step === "tooling") {
+        const access = offsetToolingEditAccess(order);
+        if (access.kind === "locked") return access.reason;
+      } else if (!canEditOffsetPreparation(order, step)) return label + " cannot be edited at this stage.";
       if (action === "continue" && !canContinueOffsetPreparation(order, step)) return label + " has no submitted preparation branch.";
       if (offsetPreparationSnapshot(order, step) !== expectedSnapshot) return label + " data changed. Reopen the editor and try again.";
 
@@ -2118,13 +2142,14 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
           const record = activeOffsetTooling(order)!;
           const input = {
             ...values,
-            mcNo: record.mcNo || values.mcNo,
-            grammage: record.grammage || values.grammage,
+            mcNo: record.mcNo?.trim() ? record.mcNo : values.mcNo,
+            grammage: record.grammage?.trim() ? record.grammage : values.grammage,
             priority: record.priority || values.priority,
             machine: record.machine || values.machine,
-            orderDate: record.orderDate ?? "",
+            orderDate: record.orderDate || values.orderDate,
+            expectedDate: record.expectedDate || values.expectedDate,
           };
-          const error = validateOffsetToolingValues(input, action);
+          const error = validateOffsetToolingValues(input, action, record);
           if (error) return error;
           return {
             ...order,
@@ -2134,6 +2159,7 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
               id: record.id,
               recordedAt: record.recordedAt,
               updatedBy: currentUserName,
+              price: normalizeOffsetToolingPrice(input.price)!,
               remark: values.remark.trim(),
             } : item),
           };
@@ -2151,6 +2177,7 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
       if (action !== "draft" && action !== "continue") return "Select a Varnish save action.";
 
       return offsetPreparationError(commitOffsetPreparation(projectId, "Varnish", (order, timestamp) => {
+        if (order.workflow.currentStatus === "cancelled") return "Varnish cannot be edited on a cancelled project.";
         if (hasValidOffsetVarnishCompletion(order)) return "Varnish has been completed and cannot be edited.";
         if (!canEditOffsetVarnish(order)) return "Varnish can only be edited for an active project with submitted Varnish before Printing.";
         if (offsetVarnishSnapshot(order) !== expectedSnapshot) return "Varnish data changed. Reopen the editor and try again.";
@@ -2205,14 +2232,22 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
   const saveOffsetPreparationPlan = useCallback(
     (projectId: string, values: OffsetPreparationPlanValues, expectedSnapshot: string) => {
       if (!draftOffsetPlan(values)) return "Use Update to submit the preparation plan.";
-      const draft = values.tooling?.draft;
-      const validationError = draft ? validateOffsetToolingValues({ ...draft, status: offsetToolingStatus(draft.status) }, "draft") : "";
-      if (validationError) return validationError;
+      const tooling = values.tooling;
+      const draft = tooling?.draft;
       return commitOffsetPreparation(projectId, "Preparation plan", (order, timestamp) => {
         if (!canChangeOffsetPreparationPlan(order)) return "This preparation plan can no longer be changed.";
         if (offsetPlanSnapshot(order) !== expectedSnapshot) return "Preparation plan changed. Reopen Details and try again.";
         const existing = order.offsetPreparationPlan;
-        const plan = createOffsetPreparationPlan(order.id, values, currentUserName, timestamp, existing?.tooling);
+        const savedDraft = existing?.tooling?.draft;
+        let planValues = values;
+        if (tooling && draft && JSON.stringify(draft) !== JSON.stringify(savedDraft)) {
+          if ((savedDraft?.orderDate && draft.orderDate !== savedDraft.orderDate) ||
+              (savedDraft?.expectedDate && draft.expectedDate !== savedDraft.expectedDate)) return "Saved Tooling dates cannot be changed.";
+          const validationError = validateOffsetToolingValues(draft, savedDraft ? "draft" : "add", savedDraft);
+          if (validationError) return validationError;
+          planValues = { ...values, tooling: { ...tooling, draft: { ...draft, price: normalizeOffsetToolingPrice(draft.price)! } } };
+        }
+        const plan = createOffsetPreparationPlan(order.id, planValues, currentUserName, timestamp, existing?.tooling);
         if (existing && JSON.stringify({ ...existing, updatedAt: timestamp, updatedBy: currentUserName }) === JSON.stringify(plan)) return order;
         return appendHistory({
           ...order,
@@ -2238,9 +2273,15 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
       return offsetPreparationError(commitOffsetPreparation(projectId, "Preparation plan", (order, timestamp) => {
         if (!canChangeOffsetPreparationPlan(order)) return "This preparation plan can no longer be changed.";
         if (offsetPlanSnapshot(order) !== expectedSnapshot) return "Preparation plan changed. Reopen Details and try again.";
+        const savedDraft = order.offsetPreparationPlan?.tooling?.draft;
+        if (values.rows.includes("tooling") && (
+          (savedDraft?.orderDate && values.toolingDraft?.orderDate !== savedDraft.orderDate) ||
+          (savedDraft?.expectedDate && values.toolingDraft?.expectedDate !== savedDraft.expectedDate)
+        )) return "Saved Tooling dates cannot be changed.";
+        const toolingDraft = values.rows.includes("tooling") ? values.toolingDraft : undefined;
         const plan = createOffsetPreparationPlan(order.id, {
           material: { state: "submitted" },
-          ...(values.rows.includes("tooling") ? { tooling: { state: "submitted", draft: values.toolingDraft } } : {}),
+          ...(toolingDraft ? { tooling: { state: "submitted", draft: { ...toolingDraft, price: normalizeOffsetToolingPrice(toolingDraft.price)! } } } : {}),
           ...(values.rows.includes("varnish") ? { varnish: { state: "submitted" } } : {}),
           remark: values.remark,
         }, currentUserName, timestamp, order.offsetPreparationPlan?.tooling);
@@ -2297,18 +2338,20 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
   );
 
   const createOffsetTooling = useCallback((orderNo: string, values: OffsetToolingValues) => {
-    const status = values.status;
-    if (!isOffsetPreparationStatus(status) || validateOffsetToolingValues(values, "draft")) return;
-    setOrders((currentOrders) => currentOrders.map((order) => {
-      if (!matchesOrder(order, orderNo) || !canAddLegacyOffsetTooling(order)) return order;
+    const error = validateOffsetToolingValues(values, "add");
+    if (error) return error;
+    return commitOrders((currentOrders) => {
+      const order = currentOrders.find((item) => matchesOrder(item, orderNo));
+      if (!order || !canAddLegacyOffsetTooling(order)) return "Tooling can only be added to an eligible active Offset project.";
+      const timestamp = new Date().toISOString();
       const record = {
         ...values,
-        status,
+        price: normalizeOffsetToolingPrice(values.price)!,
         id: `offset-tooling-${Date.now()}-${(order.offsetToolingRecords ?? []).length + 1}`,
-        recordedAt: new Date().toISOString(),
+        recordedAt: timestamp,
         updatedBy: currentUserName,
       };
-      return appendHistory({
+      const updated = appendHistory({
         ...order,
         offsetToolingRecords: [...(order.offsetToolingRecords ?? []), record],
         offsetToolingId: record.id,
@@ -2319,36 +2362,18 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
         user: currentUserName,
         changeSummary: `Offset Tooling / Plate ${values.mcNo.trim() || "record"} created.`,
         remark: values.remark.trim(),
-      });
-    }));
-  }, [currentUserName, setOrders]);
+      }, timestamp);
+      return currentOrders.map((item) => item.id === order.id ? updated : item);
+    }, "Tooling / Plate", orderNo);
+  }, [currentUserName, commitOrders]);
 
-  const updateOffsetTooling = useCallback((orderNo: string, toolingId: string, values: OffsetToolingValues) => {
-    const status = values.status;
-    if (!isOffsetPreparationStatus(status) || validateOffsetToolingValues(values, "draft")) return;
-    setOrders((currentOrders) => {
-      const source = currentOrders.find((order) => matchesOrder(order, orderNo));
-      const existing = source?.offsetToolingRecords?.find((record) => record.id === toolingId);
-      if (!source || !existing || !isLegacyOffsetPreparation(source) || !canEditOffsetPreparation(source, "tooling") ||
-          toolingId !== source.offsetToolingId) return currentOrders;
-      const record = { ...existing, ...values, status, id: toolingId, recordedAt: existing.recordedAt, updatedBy: currentUserName };
-      const received = !existing.receivedDate && values.receivedDate;
-      const changeSummary = received
-        ? `Offset Tooling / Plate ${values.mcNo.trim() || "record"} received on ${values.receivedDate}.`
-        : `Offset Tooling / Plate ${values.mcNo.trim() || "record"} updated.`;
-      return currentOrders.map((order) => {
-        if (order.id !== source.id) return order;
-        return appendHistory({ ...order, offsetToolingRecords: order.offsetToolingRecords?.map((item) => item.id === toolingId ? record : item) }, {
-          process: "offset_tooling",
-          stage: "offset-plate",
-          status: values.status,
-          user: currentUserName,
-          changeSummary,
-          remark: values.remark.trim(),
-        });
-      });
-    });
-  }, [currentUserName, setOrders]);
+  const updateOffsetTooling = useCallback((orderNo: string, toolingId: string, values: OffsetToolingValues, snapshot?: string) => {
+    const order = latestOrders.current.find((item) => matchesOrder(item, orderNo));
+    if (!order || !isLegacyOffsetPreparation(order) || toolingId !== order.offsetToolingId) {
+      return "This legacy Tooling / Plate record cannot be edited.";
+    }
+    return saveOffsetTooling(order.id, values, "draft", snapshot ?? offsetPreparationSnapshot(order, "tooling"));
+  }, [saveOffsetTooling]);
 
   const createManualOffsetTooling = useCallback((values: ManualOffsetToolingValues) => {
     const status = values.status;
@@ -2378,7 +2403,7 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
       ? { ...record, ...values, status, id: toolingId, recordedAt: record.recordedAt, updatedBy: currentUserName }
       : record));
     if (!saved) return;
-    setOrders((current) => current.map((order) => order.offsetToolingId === toolingId
+    setOrders((current) => current.map((order) => order.offsetToolingId === toolingId && order.workflow.currentStatus !== "cancelled"
       ? appendHistory(order, {
         process: "offset_tooling",
         stage: "offset-plate",

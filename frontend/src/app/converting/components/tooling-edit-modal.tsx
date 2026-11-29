@@ -2,10 +2,11 @@
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useWorkflowOrders } from "@/components/workflow/workflow-provider";
+import { offsetPreparationStatusOptions, preparationOrderFormStatus } from "@/lib/offset-preparation-status";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { isParallelPreparationPending } from "@/lib/requirement-queue";
-import type { Order, RequirementStatus } from "@/types/order";
+import type { Order } from "@/types/order";
 
 export type ToolingEditModalProps = {
   order: Order;
@@ -25,17 +26,6 @@ const toolingTypes = [
   "Manual",
 ] as const;
 
-const requirementStatuses: readonly { value: RequirementStatus; label: string }[] = [
-  { value: "needed", label: "Needed" },
-  { value: "ordered", label: "Ordered" },
-  { value: "received", label: "Received" },
-  { value: "available", label: "Available / Existing" },
-  { value: "on_hold", label: "On Hold" },
-  { value: "repair", label: "Repair" },
-  { value: "issue", label: "Issue / Reorder" },
-  { value: "cancelled", label: "Cancelled" },
-];
-
 /** Records a tooling requirement before handing an eligible project onward. */
 export function ToolingEditModal({ order, onClose }: ToolingEditModalProps) {
   const titleId = useId();
@@ -48,7 +38,7 @@ export function ToolingEditModal({ order, onClose }: ToolingEditModalProps) {
   const savedRequestedBy = [latest?.requestedBy, order.pic]
     .find(value => value?.trim() && value.trim() !== "-")?.trim() || "";
   const [requirementType, setRequirementType] = useState(savedRequirementType || "Auto Peeling");
-  const [status, setStatus] = useState<RequirementStatus>(latest?.status ?? "needed");
+  const [status, setStatus] = useState(() => preparationOrderFormStatus(latest?.status));
   const [orderDate] = useState(latest?.orderDate ?? "");
   const [expectedDate] = useState(latest?.expectedDate ?? "");
   const [arrivalDate, setArrivalDate] = useState(latest?.arrivalDate ?? "");
@@ -57,7 +47,7 @@ export function ToolingEditModal({ order, onClose }: ToolingEditModalProps) {
   const [invoiceNumber, setInvoiceNumber] = useState(latest?.invoiceNumber ?? "");
   const [price, setPrice] = useState(latest?.price ?? "");
   const [remark, setRemark] = useState(latest?.remark ?? "");
-  const canContinue = status === "received" || status === "available";
+  const canContinue = status === "received";
 
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -70,6 +60,7 @@ export function ToolingEditModal({ order, onClose }: ToolingEditModalProps) {
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!status) return;
     const continueWorkflow = submitMode.current === "continue";
 
     saveToolingRequirement(
@@ -150,9 +141,11 @@ export function ToolingEditModal({ order, onClose }: ToolingEditModalProps) {
               <span>Status</span>
               <select
                 value={status}
-                onChange={(event) => setStatus(event.target.value as RequirementStatus)}
+                required
+                onChange={(event) => setStatus(preparationOrderFormStatus(event.target.value))}
               >
-                {requirementStatuses.map((option) => (
+                {!status && <option value="" disabled>Select Status</option>}
+                {offsetPreparationStatusOptions.map((option) => (
                   <option key={option.value} value={option.value}>
                     {option.label}
                   </option>
@@ -214,7 +207,7 @@ export function ToolingEditModal({ order, onClose }: ToolingEditModalProps) {
               type="submit"
               icon="arrow"
               disabled={!canContinue}
-              title={canContinue ? undefined : "Status must be Received or Available / Existing to continue"}
+              title={canContinue ? undefined : "Status must be Received to continue"}
               onClick={() => {
                 submitMode.current = "continue";
               }}

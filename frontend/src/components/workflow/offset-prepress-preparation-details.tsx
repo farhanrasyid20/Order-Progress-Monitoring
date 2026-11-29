@@ -11,7 +11,7 @@ type PreparationOrder = "tooling" | "varnish";
 type PreparationOrderRow = PreparationOrder | null;
 
 /** The Offset plan belongs in Details and remains draft-only until Update. */
-export function OffsetPrepressPreparationDetails({ order, onSubmitted }: { order: Order; onSubmitted?: () => void }) {
+export function OffsetPrepressPreparationDetails({ order, onSubmitted, onToolingDraftSaved }: { order: Order; onSubmitted?: () => void; onToolingDraftSaved?: () => void }) {
   const workflow = useOptionalWorkflowOrders();
   const currentOrder = workflow?.orders.find((item) => item.id === order.id) ?? order;
   const savedPlan = currentOrder.offsetPreparationPlan?.projectId === currentOrder.id ? currentOrder.offsetPreparationPlan : undefined;
@@ -22,7 +22,7 @@ export function OffsetPrepressPreparationDetails({ order, onSubmitted }: { order
   const [preparationOrders, setPreparationOrders] = useState<PreparationOrderRow[]>(initialOrders);
   const [toolingDraft, setToolingDraft] = useState<OffsetToolingDraft | undefined>(savedPlan?.tooling?.draft);
   const [remark, setRemark] = useState(savedPlan?.remark ?? "");
-  const [isToolingEditorOpen, setIsToolingEditorOpen] = useState(false);
+  const [toolingEditorMode, setToolingEditorMode] = useState<"add" | "edit" | null>(null);
   const [planSnapshot, setPlanSnapshot] = useState(() => offsetPlanSnapshot(currentOrder));
   const [saveError, setSaveError] = useState("");
   const toolingSubmitted = savedPlan?.tooling?.state === "submitted";
@@ -52,9 +52,10 @@ export function OffsetPrepressPreparationDetails({ order, onSubmitted }: { order
     const result = workflow.saveOffsetPreparationPlan(currentOrder.id, planValues(preparationOrders, draft), planSnapshot);
     if (typeof result === "string") return result;
     setPlanSnapshot(offsetPlanSnapshot(result));
-    setToolingDraft(draft);
-    setIsToolingEditorOpen(false);
+    setToolingDraft(result.offsetPreparationPlan?.tooling?.draft);
+    setToolingEditorMode(null);
     setSaveError("");
+    onToolingDraftSaved?.();
     return "";
   };
   const updatePreparationOrder = (index: number, value: PreparationOrderRow) => {
@@ -104,7 +105,7 @@ export function OffsetPrepressPreparationDetails({ order, onSubmitted }: { order
                 <option value="tooling" disabled={selectedOrders.includes("tooling") && kind !== "tooling"}>Tooling / Plate</option>
                 <option value="varnish" disabled={selectedOrders.includes("varnish") && kind !== "varnish"}>Block / Spot Varnish</option>
               </select>
-              {kind === "tooling" && !toolingSubmitted ? <button type="button" className="table-action" disabled={!workflow || !canUpdatePreparation} aria-label={`Edit Tooling / Plate draft for ${currentOrder.no}`} title={toolingDraft ? "Edit Tooling / Plate draft" : "Add Tooling / Plate detail"} onClick={() => setIsToolingEditorOpen(true)}><Icon name="pen" size={15} /></button> : null}
+              {kind === "tooling" && !toolingSubmitted ? <button type="button" className="table-action" disabled={!workflow || !canUpdatePreparation} aria-label={`${toolingDraft ? "Edit Tooling / Plate draft" : "Add Tooling / Plate detail"} for ${currentOrder.no}`} title={toolingDraft ? "Edit Tooling / Plate draft" : "Add Tooling / Plate detail"} onClick={() => setToolingEditorMode(toolingDraft ? "edit" : "add")}><Icon name="pen" size={15} /></button> : null}
               {!((kind === "tooling" && toolingSubmitted) || (kind === "varnish" && varnishSubmitted)) ? <button type="button" className="table-action preparation-row-remove" disabled={!workflow || !canUpdatePreparation} aria-label={`Remove ${kind === "tooling" ? "Tooling / Plate" : kind === "varnish" ? "Block / Spot Varnish" : "preparation order"} draft for ${currentOrder.no}`} title="Remove preparation order" onClick={() => removePreparationOrder(index)}><Icon name="close" size={14} /></button> : null}
             </div>)}
           </div>
@@ -119,6 +120,6 @@ export function OffsetPrepressPreparationDetails({ order, onSubmitted }: { order
     <section className="requirement-detail-section" aria-label="Varnish Specification">
       <h3>Varnish Specification</h3><dl className="incoming-detail-grid"><div><dt>Varnish Type</dt><dd>{currentOrder.mainData.varnish || "-"}</dd></div><div><dt>Lamination</dt><dd>{currentOrder.mainData.lamination || "-"}</dd></div><div><dt>Coating Side</dt><dd>{currentOrder.mainData.coatingSide || "-"}</dd></div></dl>
     </section>
-    {isToolingEditorOpen && workflow ? <OffsetToolingDraftModal order={currentOrder} draftValues={toolingDraft} onSaveDraft={persistToolingDraft} onClose={() => setIsToolingEditorOpen(false)} /> : null}
+    {toolingEditorMode && workflow ? <OffsetToolingDraftModal order={currentOrder} mode={toolingEditorMode} draftValues={toolingDraft} onSaveDraft={persistToolingDraft} onClose={() => setToolingEditorMode(null)} /> : null}
   </>;
 }

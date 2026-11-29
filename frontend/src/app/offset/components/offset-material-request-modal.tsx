@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useState } from "react";
 import { useWorkflowOrders } from "@/components/workflow/workflow-provider";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { canContinueOffsetPreparation, canEditOffsetPreparation, offsetMaterialName, offsetPreparationSnapshot, validateOffsetMaterialValues } from "@/lib/offset-readiness";
-import { useOffsetContinueConfirmation } from "./offset-continue-confirmation";
+import { useOffsetPreparationSave } from "./offset-continue-confirmation";
 import type { MaterialRequestStatus, OffsetPreparationSaveAction, Order } from "@/types/order";
 
 const statuses: readonly { value: MaterialRequestStatus; label: string }[] = [
@@ -17,14 +17,13 @@ const statuses: readonly { value: MaterialRequestStatus; label: string }[] = [
 ];
 
 /** Offset-only MI form. It follows the existing Material Request modal layout without any downstream routing control. */
-export function OffsetMaterialRequestModal({ order, onClose }: { order: Order; onClose: () => void }) {
+export function OffsetMaterialRequestModal({ order, onClose, onSaved }: { order: Order; onClose: () => void; onSaved?: (action: OffsetPreparationSaveAction) => void }) {
   const titleId = useId();
   const { orders, saveOffsetMaterial } = useWorkflowOrders();
   const [snapshot] = useState(() => offsetPreparationSnapshot(order, "material"));
   const currentOrder = orders.find((item) => item.id === order.id) ?? order;
   const latest = order.materialRequests.at(-1);
   const canEdit = canEditOffsetPreparation(currentOrder, "material");
-  const [saveError, setSaveError] = useState("");
   const [miNumber] = useState(latest?.miNumber ?? `OMI-${currentOrder.no.replace("#", "-")}-1`);
   const [status, setStatus] = useState<MaterialRequestStatus>(latest?.status ?? "draft");
   const [requestDate, setRequestDate] = useState(latest?.requestDate ?? "");
@@ -37,10 +36,6 @@ export function OffsetMaterialRequestModal({ order, onClose }: { order: Order; o
     requestedBy: latest?.requestedBy ?? (order.pic === "-" ? "" : order.pic),
     material: masterMaterial,
   };
-  const draftError = validateOffsetMaterialValues(values, "draft");
-  const continueError = validateOffsetMaterialValues(values, "continue") ||
-    (canContinueOffsetPreparation(currentOrder, "material") ? "" : "Material / MI has no submitted preparation branch.");
-  const actionError = saveError || (canEdit ? continueError : "");
 
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => event.key === "Escape" && onClose();
@@ -48,20 +43,14 @@ export function OffsetMaterialRequestModal({ order, onClose }: { order: Order; o
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [onClose]);
 
-  const persist = (action: OffsetPreparationSaveAction) => {
-    const error = (action === "continue" ? continueError : draftError) || saveOffsetMaterial(order.id, values, action, snapshot);
-    if (error) { setSaveError(error); return; }
-    onClose();
-  };
-  const { requestConfirmation, confirmation } = useOffsetContinueConfirmation(() => persist("continue"));
-
-  const save = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!canEdit) return;
-    const action = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "continue" ? "continue" : "draft";
-    if (action === "continue" && !continueError) requestConfirmation();
-    else persist(action);
-  };
+  const { handleSubmit, dialog } = useOffsetPreparationSave({
+    canEdit,
+    validate: (action) => validateOffsetMaterialValues(values, action) ||
+      (action === "continue" && !canContinueOffsetPreparation(currentOrder, "material") ? "Material / MI has no submitted preparation branch." : ""),
+    persist: (action) => saveOffsetMaterial(order.id, values, action, snapshot),
+    onClose,
+    onSaved,
+  });
 
   return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
     <section className="modal-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}>
@@ -69,7 +58,7 @@ export function OffsetMaterialRequestModal({ order, onClose }: { order: Order; o
         <div><h2 id={titleId}>Offset Material / Create MI</h2><p>Record material and MI readiness for project {currentOrder.no}.</p></div>
         <button type="button" className="modal-close" aria-label="Close Offset material request form" onClick={onClose} autoFocus><Icon name="close" size={18} /></button>
       </header>
-      <form className="modal-form" onSubmit={save} onChange={() => setSaveError("")}>
+      <form className="modal-form" onSubmit={handleSubmit} noValidate>
         <div className="modal-form-grid">
           <label className="modal-field"><span>Sample Number</span><input value={currentOrder.no} disabled /></label>
           <label className="modal-field"><span>MI Number</span><input value={miNumber} disabled /></label>
@@ -82,14 +71,14 @@ export function OffsetMaterialRequestModal({ order, onClose }: { order: Order; o
           <label className="modal-field"><span>Unit</span><select value={unit} disabled={!canEdit} onChange={(event) => setUnit(event.target.value)}>{!unit ? <option value="" disabled>Select unit...</option> : null}<option value="sheet">sheet</option><option value="pcs">pcs</option></select></label>
           <label className="modal-field modal-field-full"><span>Remark</span><textarea value={remark} disabled={!canEdit} onChange={(event) => setRemark(event.target.value)} placeholder="Specifications, priority, or material release notes" rows={3} /></label>
         </div>
-        {actionError ? <p className="project-save-error" role={saveError ? "alert" : "status"}>{actionError}</p> : null}
+
         <footer className="modal-actions">
           <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" value="draft" variant="secondary" icon="save" disabled={!canEdit || Boolean(draftError)}>Save MI</Button>
-          <Button type="submit" value="continue" icon="arrow" disabled={!canEdit || Boolean(continueError)}>Save &amp; Continue</Button>
+          <Button type="submit" value="draft" variant="secondary" icon="save">Save MI</Button>
+          <Button type="submit" value="continue" icon="arrow">Save &amp; Continue</Button>
         </footer>
       </form>
-      {confirmation}
+      {dialog}
     </section>
   </div>;
 }

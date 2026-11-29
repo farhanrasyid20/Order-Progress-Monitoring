@@ -155,7 +155,7 @@ test("Add Rubber keeps Save & Continue limited to ready statuses", () => {
   assert.match(source, /<form className="modal-form" onSubmit=\{handleSubmit\} noValidate>/);
   assert.match(source, /submitMode\.current === "continue" && canContinue/);
   assert.match(source, /!project \? <Button[\s\S]*?Save & Continue/s);
-  assert.match(source, /Status must be Received or Available to continue/);
+  assert.match(source, /Status must be Received to continue/);
   assert.match(source, /\{error \? <p className="project-form-error" role="alert">\{error\}<\/p> : null\}\s*<footer className="modal-actions">/);
 });
 

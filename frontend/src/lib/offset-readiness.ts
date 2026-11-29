@@ -6,6 +6,8 @@ import type {
   OffsetPreparationStep,
   OffsetPreparationSubmission,
   OffsetPrepressValues,
+  OffsetToolingMachine,
+  OffsetToolingPriority,
   OffsetToolingValues,
   Order,
 } from "@/types/order";
@@ -14,7 +16,8 @@ import {
   isActiveOffsetPreparation,
   isCurrentOffsetCompletion,
 } from "./offset-preparation";
-import { isOffsetPreparationStatus, offsetToolingStatus } from "./offset-preparation-status";
+import { isOffsetPreparationStatus, normalizePreparationOrderStatus } from "./offset-preparation-status";
+import { englishOffsetLabel } from "./offset-labels";
 
 export type OffsetCompletionStep = Exclude<OffsetPreparationStep, "varnish">;
 export const offsetCompletionSteps: readonly OffsetCompletionStep[] = ["prepress", "material", "tooling"];
@@ -23,6 +26,12 @@ const toolingDetailFields = [
   "mcNo", "status", "grammage", "priority", "machine", "orderDate",
   "receivedDate", "supplier", "invoiceNumber", "price",
 ] as const;
+const toolingReceiptFields = ["receivedDate", "supplier", "invoiceNumber", "price"] as const;
+const toolingSpecificationFields = ["mcNo", "grammage", "priority", "machine"] as const;
+
+export const offsetToolingGrammageOptions = [60, 70, 80, 100, 120, 150, 175, 210, 230, 260, 300, 310, 400].map((value) => `${value} gsm`);
+export const offsetToolingPriorityOptions: readonly OffsetToolingPriority[] = ["Low", "Medium", "Hard"];
+export const offsetToolingMachineOptions: readonly OffsetToolingMachine[] = ["Auto Haido", "Auto Jingya", "Baozika", "DC Manual", "DC TMZ", "DC Flat"];
 
 const prepressMasterFields = ["mcNo", "boardQua", "corFlut", "fgQuantity", "imposition", "colours", "varnish"] as const;
 const materialMasterFields = ["boardQua", "corFlut", "grammage"] as const;
@@ -80,6 +89,14 @@ function isNonNegativeDecimal(value: string) {
   return /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim()) && Number.isFinite(Number(value));
 }
 
+export function normalizeOffsetToolingPrice(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  const amount = trimmed.replace(/^Rp\s*/i, "");
+  const normalized = /^[1-9]\d{0,2}(?:\.\d{3})+$/.test(amount) ? amount.replaceAll(".", "") : amount;
+  return isNonNegativeDecimal(normalized) ? normalized : null;
+}
+
 function validateOffsetMaterialFields(values: MaterialRequestValues, action: OffsetPreparationSaveAction, legacyCompletion = false) {
   if (!["draft", "requested", "released", "received", "on_hold"].includes(values.status)) return "Select a valid MI Status.";
   if (typeof values.requestDate !== "string" || (values.requestDate !== "" && !validDate(values.requestDate))) return "Enter a valid Request Date.";
@@ -105,30 +122,51 @@ export function isOffsetToolingReady(values: { status: string }) {
 }
 
 type ToolingValidationValues = Omit<OffsetToolingValues, "status"> & { status: string };
+type ToolingAction = OffsetPreparationSaveAction | "add";
+type SavedToolingSpecifications = Pick<OffsetToolingValues, "grammage" | "priority" | "machine">;
 
-function validateOffsetToolingFields(values: ToolingValidationValues, action: OffsetPreparationSaveAction, legacyCompletion = false) {
-  if (![...toolingDetailFields, "remark" as const].every((field) => typeof values[field] === "string") ||
-      !isOffsetPreparationStatus(values.status)) {
-    return "Enter valid Tooling details and status.";
+function validateOffsetToolingFields(values: ToolingValidationValues, action: ToolingAction, existingCompletion = false, saved?: SavedToolingSpecifications) {
+  if (!isOffsetPreparationStatus(values.status)) return "Select a Tooling Status.";
+  if (![...toolingDetailFields, "remark" as const].every((field) => typeof values[field] === "string")) {
+    return "Enter valid Tooling details.";
   }
   if ((values.orderDate && !validDate(values.orderDate)) || (values.receivedDate && !validDate(values.receivedDate))) {
     return "Enter a valid Tooling date.";
   }
-  if (!legacyCompletion) {
-    if (!["", "Low", "Medium", "Hard"].includes(values.priority) ||
-        !["", "Auto Haido", "Auto Jingya", "Baozika", "DC Manual", "DC TMZ", "DC Flat"].includes(values.machine)) {
+  if (!existingCompletion) {
+    const expectedDate = values.expectedDate;
+    if (expectedDate !== undefined && expectedDate !== "" && (typeof expectedDate !== "string" || !validDate(expectedDate))) {
+      return "Enter a valid Expected Date.";
+    }
+    if (values.orderDate && expectedDate && expectedDate < values.orderDate) {
+      return "Expected Date must be on or after Order Date.";
+    }
+    if (action !== "draft" && (!values.orderDate || !expectedDate)) {
+      return "Order Date and Expected Date are required.";
+    }
+    if ((values.priority && values.priority !== saved?.priority && !offsetToolingPriorityOptions.includes(values.priority)) ||
+        (values.machine && values.machine !== saved?.machine && !offsetToolingMachineOptions.includes(values.machine))) {
       return "Select a valid Tooling Priority and Machine.";
     }
-    if (values.price.trim() && !isNonNegativeDecimal(values.price)) return "Enter a valid non-negative Tooling Price.";
+    if (saved && values.grammage.trim() && values.grammage !== saved.grammage && !offsetToolingGrammageOptions.includes(values.grammage)) {
+      return "Select a valid Tooling Gramatur.";
+    }
+    if (normalizeOffsetToolingPrice(values.price) === null) return "Enter a valid Tooling Price, for example 21000000, 21.000.000, or Rp21.000.000.";
   }
-  if (action === "draft") return "";
+  if (action !== "continue") return "";
   if (!isOffsetToolingReady(values)) return "Tooling Status must be Received to continue.";
-  return [values.receivedDate, values.supplier, values.invoiceNumber, values.price].every((value) => value.trim())
-    ? "" : "Complete Received Date, Supplier, Invoice Number, and Price for Received Tooling.";
+  if (!toolingReceiptFields.every((field) => values[field].trim())) {
+    return "Complete Received Date, Supplier, Invoice Number, and Price for Received Tooling.";
+  }
+  // Historical fingerprints remain valid under the rules in effect when saved.
+  if (!existingCompletion && !toolingSpecificationFields.every((field) => values[field].trim())) {
+    return "Complete MC No. / Code, Gramatur, Priority, and Machine for Received Tooling.";
+  }
+  return "";
 }
 
-export function validateOffsetToolingValues(values: ToolingValidationValues, action: OffsetPreparationSaveAction) {
-  return validateOffsetToolingFields(values, action);
+export function validateOffsetToolingValues(values: ToolingValidationValues, action: ToolingAction, saved?: SavedToolingSpecifications) {
+  return validateOffsetToolingFields(values, action, false, saved);
 }
 
 function submittedBranch(order: Order, kind: OffsetPreparationBranchKind) {
@@ -170,15 +208,51 @@ export function activeOffsetTooling(order: Order) {
 
 export function canAddLegacyOffsetTooling(order: Order) {
   return isActiveOffsetPreparation(order) && isLegacyOffsetPreparation(order) &&
-    order.stage === "offset-plate" && !order.offsetToolingId && !order.offsetToolingRecords?.length;
+    order.stage === "offset-plate" && !order.offsetToolingId && !order.offsetToolingRecords?.length &&
+    !order.offsetTooling && !order.offsetPreparationProgress?.tooling?.completion;
 }
 
 export function canEditOffsetPreparation(order: Order, step: OffsetCompletionStep) {
+  if (step === "tooling") return offsetToolingEditAccess(order).kind === "edit";
   return isActiveOffsetPreparation(order) && !hasCurrentOffsetCompletion(order, step) && (step === "prepress" || (
-    (step !== "tooling" || Boolean(activeOffsetTooling(order))) &&
     (Boolean(selectedSubmittedBranch(order, step)) || (isLegacyOffsetPreparation(order) &&
-      order.stage === (step === "material" ? "offset-material-request" : "offset-plate")))
+      order.stage === "offset-material-request"))
   ));
+}
+
+export function canRequestOffsetPreparationEdit(order: Order, step: "prepress" | "material") {
+  return canEditOffsetPreparation(order, step) || hasCurrentOffsetCompletion(order, step);
+}
+
+type ToolingEditAccess = { kind: "edit" } | { kind: "locked"; reason: string };
+
+export function offsetToolingEditAccess(order: Order): ToolingEditAccess {
+  if (order.workflow.currentStatus === "cancelled") {
+    return { kind: "locked", reason: "This project was cancelled. Its Tooling / Plate record cannot be edited." };
+  }
+  if (hasCurrentOffsetCompletion(order, "tooling")) {
+    return { kind: "locked", reason: "This record has already been completed and can no longer be edited." };
+  }
+  if (order.workflow.currentStatus === "completed" || order.stage === "completed") {
+    return { kind: "locked", reason: "This project is already closed. Its Tooling / Plate record cannot be edited." };
+  }
+  if (isOffsetPreparationLocked(order)) {
+    return { kind: "locked", reason: `This project has moved to ${englishOffsetLabel(order.process)}. Its Tooling / Plate record cannot be edited.` };
+  }
+  if (order.offsetPreparationProgress?.tooling?.completion) {
+    return { kind: "locked", reason: "The saved Tooling / Plate completion could not be verified. This record cannot be edited." };
+  }
+  if (!isActiveOffsetPreparation(order)) {
+    return { kind: "locked", reason: "Tooling / Plate cannot be edited during this project’s current process." };
+  }
+  const record = activeOffsetTooling(order);
+  if (record && (selectedSubmittedBranch(order, "tooling") || (isLegacyOffsetPreparation(order) && order.stage === "offset-plate"))) {
+    return { kind: "edit" };
+  }
+  if (canAddLegacyOffsetTooling(order)) return { kind: "locked", reason: "No Tooling / Plate record has been saved for this project. Use Add Tooling to enter the initial details." };
+  return { kind: "locked", reason: record
+    ? "This Tooling / Plate record cannot be edited because its submitted preparation branch is missing or invalid."
+    : "The Tooling / Plate record is missing or invalid. It cannot be edited until the project data is reviewed." };
 }
 
 export function canChangeOffsetPreparationPlan(order: Order) {
@@ -196,7 +270,7 @@ export function validateOffsetPreparationSubmission(values: OffsetPreparationSub
   }
   if (values.rows.includes("tooling")) {
     if (!values.toolingDraft) return "Save Tooling details before updating preparation.";
-    return validateOffsetToolingValues({ ...values.toolingDraft, status: offsetToolingStatus(values.toolingDraft.status) }, "draft");
+    return validateOffsetToolingValues(values.toolingDraft, "add");
   }
   return "";
 }
@@ -236,7 +310,8 @@ export function offsetPreparationFingerprint(order: Order, step: OffsetCompletio
   } else if (record && "miNumber" in record) {
     values = [record.sequence, record.miNumber, record.status, record.requestDate, record.material, record.quantity, record.unit];
   } else if (record) {
-    values = [record.id, ...toolingDetailFields.map((field) => record[field])];
+    // Append only when present so pre-A-R1.1 fingerprints still match.
+    values = [record.id, ...toolingDetailFields.map((field) => record[field]), ...(record.expectedDate ? [record.expectedDate] : [])];
   }
   return JSON.stringify([order.id, branch?.id, branch?.createdAt, values,
     step === "material" ? offsetMaterialName(order) : null, ...masterFields.map((field) => master[field]?.trim() ?? "")]);
@@ -304,7 +379,7 @@ export function evaluateOffsetReadiness(order: Order) {
       : material ? completionResult("material", validateOffsetMaterialFields(material, materialReady ? "continue" : "draft", hasCurrentOffsetCompletion(order, "material")), materialReady) : "invalid-data",
     tooling: intendedPlan?.tooling === undefined ? "not-selected" : !selectedSubmittedBranch(order, "tooling") ? "not-submitted"
       : legacyToolingComplete ? "ready"
-      : tooling ? completionResult("tooling", validateOffsetToolingFields({ ...tooling, status: offsetToolingStatus(tooling.status) }, toolingReady ? "continue" : "draft", hasCurrentOffsetCompletion(order, "tooling")), toolingReady) : "invalid-data",
+      : tooling ? completionResult("tooling", validateOffsetToolingFields({ ...tooling, status: normalizePreparationOrderStatus(tooling.status) }, toolingReady ? "continue" : "draft", hasCurrentOffsetCompletion(order, "tooling")), toolingReady) : "invalid-data",
     varnish: intendedPlan?.varnish === undefined ? "not-selected" : !selectedSubmittedBranch(order, "varnish") ? "not-submitted"
       : hasValidOffsetVarnishCompletion(order) ? "ready" : order.offsetVarnish?.status === "received" ? "not-continued" : "not-ready",
   } satisfies Record<OffsetPreparationStep, Readiness>;

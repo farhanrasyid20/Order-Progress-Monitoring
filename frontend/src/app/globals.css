@@ -256,6 +256,7 @@ td > span { color: var(--text-muted); font-size: 9px; margin-top: 4px; }
 .table-detail-button-compact { width: 29px; min-height: 29px; padding: 0; }
 .incoming-status-cell { min-width: 155px; white-space: normal; }
 .incoming-status-cell > strong { line-height: 1.35; }
+.offset-preparation-status-complete { width: fit-content; padding: 2px 6px; border-radius: 4px; background: var(--success-soft); color: var(--success); }
 .incoming-status-cell > span { line-height: 1.35; }
 .incoming-status-cell > .incoming-production-note { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prepress-status-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 10px; font-size: 10px; line-height: 1.35; }
@@ -267,6 +268,8 @@ td > span { color: var(--text-muted); font-size: 9px; margin-top: 4px; }
 .preparation-check-complete { color: var(--success); }
 .preparation-check-pending { color: var(--warning); }
 .preparation-check-empty { color: #98a1aa; }
+.preparation-check-cancelled { color: var(--danger); }
+.preparation-checklist-offset .preparation-check-complete { background: var(--success-soft); border-radius: 3px; }
 .table-update-button { border: 1px solid var(--primary); background: var(--primary); color: var(--surface); }
 .table-update-button:hover:not(:disabled) { background: var(--primary-dark); border-color: var(--primary-dark); }
 .table-update-button:disabled { border-color: var(--border-dark); background: #eef1f3; color: #9aa1aa; cursor: not-allowed; }

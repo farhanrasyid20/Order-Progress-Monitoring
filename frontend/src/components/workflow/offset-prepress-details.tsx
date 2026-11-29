@@ -3,8 +3,9 @@ import type { Order } from "@/types/order";
 import { MaterialRequestRecordDetails } from "./material-request-details";
 import { DetailGrid } from "./requirement-details";
 import { OffsetToolingDetails } from "./offset-tooling-details";
+import { isOffsetQueueCompleted } from "@/lib/offset-queue";
 
-export function OffsetPrepressDetails({ order, showMaterialRequest = false, showPlate = false, showVarnish = false, showPress = false, fullProjectInformation = false }: { order: Order; showMaterialRequest?: boolean; showPlate?: boolean; showVarnish?: boolean; showPress?: boolean; fullProjectInformation?: boolean }) {
+export function OffsetPrepressDetails({ order, showMaterialRequest = false, showPlate = false, showVarnish = false, showPress = false, fullProjectInformation = false, highlightPreparation }: { order: Order; showMaterialRequest?: boolean; showPlate?: boolean; showVarnish?: boolean; showPress?: boolean; fullProjectInformation?: boolean; highlightPreparation?: "prepress" | "material" }) {
   const latest = order.processHistory.filter((record, index, history) =>
     record.process === "handoff_details_updated" &&
     (record.stage === "offset-prepress" || (!record.stage &&
@@ -22,6 +23,9 @@ export function OffsetPrepressDetails({ order, showMaterialRequest = false, show
   ).at(-1);
 
   const latestMaterial = order.materialRequests.filter(record => record.source === order.materialRequestSource).at(-1);
+  const prepressClass = highlightPreparation === "prepress" && isOffsetQueueCompleted(order, "offset-prepress") ? "offset-preparation-status-complete" : undefined;
+  const materialCompleted = highlightPreparation === "material" && isOffsetQueueCompleted(order, "offset-material-request");
+  const cancelled = order.workflow.currentStatus === "cancelled";
 
   return <>
     <ProjectInformation order={order} full={fullProjectInformation} />
@@ -32,10 +36,10 @@ export function OffsetPrepressDetails({ order, showMaterialRequest = false, show
         ["ID Plate", order.offsetPrepress.idPlate],
         ["Plate Type", order.offsetPrepress.plateType],
         ["FG Qty", order.offsetPrepress.fgQuantity],
-        ["Proof Color", order.offsetPrepress.proofColor],
-        ["Plot", order.offsetPrepress.plot],
-        ["Plate", order.offsetPrepress.plate],
-        ["Ink", order.offsetPrepress.ink],
+        ["Proof Color", cancelled ? "Cancelled" : order.offsetPrepress.proofColor, prepressClass],
+        ["Plot", cancelled ? "Cancelled" : order.offsetPrepress.plot, prepressClass],
+        ["Plate", cancelled ? "Cancelled" : order.offsetPrepress.plate, prepressClass],
+        ["Ink", cancelled ? "Cancelled" : order.offsetPrepress.ink, prepressClass],
         ["Remark", order.offsetPrepress.remark],
         ["Recorded At", order.offsetPrepress.recordedAt],
         ["Updated By", order.offsetPrepress.updatedBy],
@@ -50,7 +54,7 @@ export function OffsetPrepressDetails({ order, showMaterialRequest = false, show
     </section>
     {showMaterialRequest || showPlate || showVarnish || showPress ? <section className="requirement-detail-section" aria-label="Material Request / MI Details - Latest Input">
       <h3>Material Request / MI Details - Latest Input</h3>
-      {latestMaterial ? <MaterialRequestRecordDetails record={latestMaterial} /> : <div className="material-details-empty" role="status"><p>No material request details have been recorded.</p></div>}
+      {latestMaterial ? <MaterialRequestRecordDetails record={latestMaterial} completed={materialCompleted} cancelled={cancelled} /> : <div className="material-details-empty" role="status"><p>No material request details have been recorded.</p></div>}
     </section> : null}
     {showPlate || showVarnish || showPress ? <section className="requirement-detail-section" aria-label="Tooling / Plate Details">
       <h3>Tooling / Plate Details</h3>

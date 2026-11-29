@@ -12,7 +12,7 @@ export type IncomingOrdersTableProps = {
 
 type PreparationCheck = {
   label: string;
-  state: "complete" | "pending" | "empty";
+  state: "complete" | "pending" | "empty" | "cancelled";
 };
 
 function workflowStatusLabel(order: Order) {
@@ -78,6 +78,8 @@ function stateFor(
 }
 
 export function preparationChecks(order: Order): PreparationCheck[] {
+  const isCancelled = order.workflow.currentStatus === "cancelled";
+  const forLifecycle = (state: PreparationCheck["state"]) => isCancelled ? "cancelled" as const : state;
   const taskOrders = order.workflow.preparationOrders ?? [];
   const selected = (kind: "tooling" | "rubber") =>
     order.workflow.productionOrder === kind ||
@@ -88,56 +90,63 @@ export function preparationChecks(order: Order): PreparationCheck[] {
     const { branches } = evaluateOffsetReadiness(order);
     return [
       {
+        label: "Prepress",
+        state: forLifecycle(branches.prepress === "ready" ? "complete" : "empty"),
+      },
+      {
         label: "Material / MI",
-        state: branches.material === "ready" ? "complete" : "empty",
+        state: forLifecycle(branches.material === "ready" ? "complete" : "empty"),
       },
       ...(branches.tooling !== "not-selected" ? [{
         label: "Tooling / Plate",
-        state: branches.tooling === "ready" ? "complete" as const : "empty" as const,
+        state: forLifecycle(branches.tooling === "ready" ? "complete" : "empty"),
       }] : []),
       ...(branches.varnish !== "not-selected" ? [{
         label: "Block / Spot Varnish",
-        state: branches.varnish === "ready" ? "complete" as const : "empty" as const,
+        state: forLifecycle(branches.varnish === "ready" ? "complete" : "empty"),
       }] : []),
     ];
   }
 
+  const forOwnedTask = (state: PreparationCheck["state"]) => state === "empty" ? state : forLifecycle(state);
+
   if (order.workflow.convertingRoute === "by_design") {
     return [{
       label: "Req. Material",
-      state: order.workflow.materialRequested ? "complete" : "empty",
+      state: forOwnedTask(order.workflow.materialRequested ? "complete" : "empty"),
     }];
   }
 
   return [
     {
       label: "Tooling",
-      state: stateFor(
+      state: forOwnedTask(stateFor(
         order.toolingOrders.length > 0,
         selected("tooling"),
-      ),
+      )),
     },
     {
       label: "Rubber",
-      state: stateFor(
+      state: forOwnedTask(stateFor(
         order.rubberOrders.length > 0,
         selected("rubber"),
-      ),
+      )),
     },
     {
       label: "Req. Material",
-      state: order.workflow.materialRequested ? "complete" : "empty",
+      state: forOwnedTask(order.workflow.materialRequested ? "complete" : "empty"),
     },
   ];
 }
 
 function PreparationChecklist({ order }: { order: Order }) {
   return (
-    <div className="preparation-checklist" aria-label={`Preparation status for ${order.no}`}>
+    <div className={order.workflow.preparationType === "offset" ? "preparation-checklist preparation-checklist-offset" : "preparation-checklist"} aria-label={`Preparation status for ${order.no}`}>
       {preparationChecks(order).map((check) => (
-        <span className={`preparation-check preparation-check-${check.state}`} key={check.label}>
+        <span className={`preparation-check preparation-check-${check.state}`} key={check.label} aria-label={check.state === "cancelled" ? `${check.label}: Cancelled` : undefined}>
           {check.state === "complete" ? <Icon name="check" size={12} /> : null}
           {check.state === "pending" ? <Icon name="clock" size={12} /> : null}
+          {check.state === "cancelled" ? <Icon name="close" size={12} /> : null}
           {check.state === "empty" ? <span aria-hidden="true">—</span> : null}
           {check.label}
         </span>
