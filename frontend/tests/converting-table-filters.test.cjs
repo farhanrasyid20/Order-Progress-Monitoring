@@ -136,11 +136,8 @@ function makeOrder(overrides = {}) {
 const requirementOptions = [
   { value: "ordered", label: "Ordered" },
   { value: "received", label: "Received" },
-  { value: "available", label: "Available / Existing" },
-  { value: "on_hold", label: "On Hold" },
-  { value: "repair", label: "Repair" },
-  { value: "issue", label: "Issue / Reorder" },
   { value: "cancelled", label: "Cancelled" },
+  { value: "completed", label: "Completed" },
 ];
 
 const materialOptions = [
@@ -151,7 +148,7 @@ const materialOptions = [
   { value: "on_hold", label: "On Hold" },
 ];
 
-test("Converting status cards use all saved categories, All, active toggles, and compact wrapping", () => {
+test("Converting requirement cards show the five options and preserve active toggles and compact wrapping", () => {
   const { RecordFilterCards } = load(path.resolve(sourceRoot, "components/workflow/record-filter-cards.tsx"));
   let selected = null;
   const element = RecordFilterCards({
@@ -257,7 +254,8 @@ test("WorkflowStageView combines unpaginated search, PIC, and record status filt
   assert.match(source, /order\.materialRequests\.at\(-1\)\?\.status/);
   assert.match(source, /order\.sampleProgress\?\.at\(-1\)\?\.pic/);
   assert.match(source, /convertingTableFilter !== "sample"/);
-  assert.match(source, /if \(kind === "tooling" \|\| kind === "rubber"\) return convertingRequirementStatusOptions/);
+  assert.match(source, /if \(kind === "offset-tooling" \|\| kind === "tooling" \|\| kind === "rubber"\) return \[\.\.\.offsetPreparationStatusOptions, completedOption\]/);
+  assert.match(source, /hasConvertingRequirementCompletion\(order, convertingRequirement\)/);
 
   const statusFunction = source.slice(source.indexOf("function recordStatusFor"), source.indexOf("function recordPicFor"));
   assert.doesNotMatch(statusFunction, /notes/);

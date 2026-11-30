@@ -1,16 +1,18 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useState } from "react";
 import { useWorkflowOrders } from "@/components/workflow/workflow-provider";
 import { offsetPreparationStatusOptions, preparationOrderFormStatus } from "@/lib/offset-preparation-status";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
-import { isParallelPreparationPending } from "@/lib/requirement-queue";
+import { convertingRequirementCanContinue, convertingRequirementSnapshot, validateConvertingRequirement } from "@/lib/requirement-queue";
+import { useRequirementSave, type RequirementSaved } from "./requirement-save";
 import type { Order } from "@/types/order";
 
 export type ToolingEditModalProps = {
   order: Order;
   onClose: () => void;
+  onSaved?: RequirementSaved;
 };
 
 const toolingTypes = [
@@ -27,12 +29,9 @@ const toolingTypes = [
 ] as const;
 
 /** Records a tooling requirement before handing an eligible project onward. */
-export function ToolingEditModal({ order, onClose }: ToolingEditModalProps) {
+export function ToolingEditModal({ order, onClose, onSaved }: ToolingEditModalProps) {
   const titleId = useId();
-  const submitMode = useRef<"save" | "continue">("save");
   const { saveToolingRequirement } = useWorkflowOrders();
-  const isDrawingReviewPending = order.stage === "design-progress" || order.stage === "review-approval";
-  const parallelPreparation = isParallelPreparationPending(order);
   const latest = order.toolingOrders.at(-1);
   const savedRequirementType = latest?.requirementType?.trim() || "";
   const savedRequestedBy = [latest?.requestedBy, order.pic]
@@ -47,7 +46,6 @@ export function ToolingEditModal({ order, onClose }: ToolingEditModalProps) {
   const [invoiceNumber, setInvoiceNumber] = useState(latest?.invoiceNumber ?? "");
   const [price, setPrice] = useState(latest?.price ?? "");
   const [remark, setRemark] = useState(latest?.remark ?? "");
-  const canContinue = status === "received";
 
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -58,30 +56,17 @@ export function ToolingEditModal({ order, onClose }: ToolingEditModalProps) {
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [onClose]);
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!status) return;
-    const continueWorkflow = submitMode.current === "continue";
-
-    saveToolingRequirement(
-      order.id,
-      {
-        requirementType,
-        status,
-        requestedBy,
-        supplier,
-        orderDate: orderDate || null,
-        expectedDate: expectedDate || null,
-        arrivalDate: arrivalDate || null,
-        invoiceNumber,
-        price,
-        remark,
-      },
-      continueWorkflow,
-      "draft",
-    );
-    onClose();
-  };
+  const values = status ? {
+    requirementType, status, requestedBy, supplier, orderDate: orderDate || null,
+    expectedDate: expectedDate || null, arrivalDate: arrivalDate || null, invoiceNumber, price, remark,
+  } : null;
+  const { handleSubmit, dialog } = useRequirementSave({
+    kind: "tooling",
+    validate: (complete) => values ? validateConvertingRequirement(values, complete) : "Select a valid Status.",
+    persist: (complete) => values ? saveToolingRequirement(order.id, values, complete, "draft", convertingRequirementSnapshot(order, "tooling")) : "Select a valid Status.",
+    onClose,
+    onSaved,
+  });
 
   return (
     <div
@@ -114,7 +99,7 @@ export function ToolingEditModal({ order, onClose }: ToolingEditModalProps) {
           </p>
         ) : null}
 
-        <form className="modal-form" onSubmit={handleSubmit}>
+        <form className="modal-form" onSubmit={handleSubmit} noValidate>
           <div className="modal-form-grid">
             <label className="modal-field">
               <span>Sample Number</span>
@@ -194,28 +179,11 @@ export function ToolingEditModal({ order, onClose }: ToolingEditModalProps) {
             <Button type="button" variant="secondary" onClick={onClose}>
               Cancel
             </Button>
-            <Button
-              type="submit"
-              variant="secondary"
-              onClick={() => {
-                submitMode.current = "save";
-              }}
-            >
-              Save Draft
-            </Button>
-            {!isDrawingReviewPending || parallelPreparation ? <Button
-              type="submit"
-              icon="arrow"
-              disabled={!canContinue}
-              title={canContinue ? undefined : "Status must be Received to continue"}
-              onClick={() => {
-                submitMode.current = "continue";
-              }}
-            >
-              Save &amp; Continue
-            </Button> : null}
+            <Button type="submit" value="draft" variant="secondary">Save Draft</Button>
+            {convertingRequirementCanContinue(order) ? <Button type="submit" value="continue" icon="arrow">Save &amp; Continue</Button> : null}
           </footer>
         </form>
+        {dialog}
       </section>
     </div>
   );

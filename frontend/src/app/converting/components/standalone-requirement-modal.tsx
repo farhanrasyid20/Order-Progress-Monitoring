@@ -1,11 +1,12 @@
 ﻿"use client";
 
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useState } from "react";
 import { offsetPreparationStatusOptions, preparationOrderFormStatus } from "@/lib/offset-preparation-status";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { useWorkflowOrders } from "@/components/workflow/workflow-provider";
-import { canRecordConvertingRequirement } from "@/lib/requirement-queue";
+import { canRecordConvertingRequirement, convertingRequirementCanContinue, convertingRequirementSnapshot, validateConvertingRequirement } from "@/lib/requirement-queue";
+import { useRequirementSave, type RequirementSaved } from "./requirement-save";
 import type {
   ProjectPriority,
   StandaloneRequirementKind,
@@ -18,7 +19,8 @@ export type StandaloneRequirementModalProps = {
   onClose: () => void;
   project?: Order;
   initialRequirement?: RequirementUpdateValues;
-  onSaveRequirement?: (values: RequirementUpdateValues) => void;
+  onSaveRequirement?: (values: RequirementUpdateValues) => string | void;
+  onSaved?: RequirementSaved;
   /** The detail is already persisted in Incoming Design and can be saved directly. */
   saveImmediately?: boolean;
   /** Incoming Design leaves receipt dates to the Tooling/Rubber order menus. */
@@ -61,18 +63,18 @@ export function StandaloneRequirementModal({
   project,
   initialRequirement,
   onSaveRequirement,
+  onSaved,
   saveImmediately = false,
   hideReceivedDate = false,
 }: StandaloneRequirementModalProps) {
   const titleId = useId();
-  const submitMode = useRef<"save" | "continue">("save");
   const { orders, createStandaloneRequirementOrder, saveToolingRequirement, saveRubberRequirement } = useWorkflowOrders();
   const [projectId, setProjectId] = useState(project?.id ?? "");
   const [entryMode, setEntryMode] = useState<RequirementEntryMode>("existing");
   const selectedProject = project ?? orders.find((order) => order.id === projectId);
   const usesExistingProject = Boolean(project) || entryMode === "existing";
   const eligibleProjects = orders.filter((order) => canRecordConvertingRequirement(order, kind));
-  const [error, setError] = useState("");
+  const [projectSnapshot, setProjectSnapshot] = useState<string>();
   const requirementTypes = kind === "tooling" ? toolingTypes : rubberTypes;
   const kindLabel = kind === "tooling" ? "Tooling" : "Rubber";
   const [customer, setCustomer] = useState("");
@@ -101,65 +103,41 @@ export function StandaloneRequirementModal({
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [onClose]);
 
-  const canContinue = status === "received";
-  // Incoming Design saves a preparation-order detail before the plan itself is persisted.
   const requiresIncomingDetailDates = Boolean(onSaveRequirement);
-
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!status) { setError("Select a status."); return; }
-
-    if (usesExistingProject) {
-      if (!selectedProject || (!project && !eligibleProjects.some((order) => order.id === selectedProject.id)) || selectedProject.workflow.currentStatus === "cancelled") {
-        setError(`Select an active Order ${kindLabel} project.`);
-        return;
+  const requirement = status ? {
+    requirementType, status, requestedBy: requestedBy.trim(), supplier,
+    orderDate: orderDate || null, expectedDate: expectedDate || null, arrivalDate: arrivalDate || null,
+    invoiceNumber, price, remark,
+  } : null;
+  const { handleSubmit, dialog } = useRequirementSave({
+    kind,
+    validate: (complete) => {
+      if (usesExistingProject && (!selectedProject || (!project && !eligibleProjects.some((order) => order.id === selectedProject.id)))) {
+        return `Select an active Order ${kindLabel} project.`;
       }
-      if (!requestedBy.trim()) { setError("Order By / PIC is required."); return; }
+      if (!usesExistingProject && (!customer.trim() || !product.trim())) return "Customer and Product / Component are required.";
       if (requiresIncomingDetailDates && (!orderDate || !expectedDate)) {
-        setError("Order Date and Expected Arrival Date are required for Incoming Design preparation orders.");
-        return;
+        return "Order Date and Expected Arrival Date are required for Incoming Design preparation orders.";
       }
-      const requirement: RequirementUpdateValues = { requirementType, status, requestedBy: requestedBy.trim(), supplier, orderDate: orderDate || null, expectedDate: expectedDate || null, arrivalDate: arrivalDate || null, invoiceNumber, price, remark };
-      if (onSaveRequirement) onSaveRequirement(requirement);
-      else (kind === "tooling" ? saveToolingRequirement : saveRubberRequirement)(selectedProject.id, requirement, submitMode.current === "continue" && canContinue);
-      onClose();
-      return;
-    }
-
-    if (!customer.trim() || !product.trim() || !requestedBy.trim()) {
-      setError("Customer, product, and Order By / PIC are required for a manual order.");
-      return;
-    }
-
-    createStandaloneRequirementOrder(
-      kind,
-      {
-        customer,
-        product,
-        partNo,
-        material,
-        priority,
-        pic: requestedBy,
-        projectDate: orderDate,
-        deadline,
-        description: remark || "-",
-        requirement: {
-          requirementType,
-          status,
-          requestedBy,
-          supplier,
-          orderDate: orderDate || null,
-          expectedDate: expectedDate || null,
-          arrivalDate: arrivalDate || null,
-          invoiceNumber,
-          price,
-          remark,
-        },
-      },
-      submitMode.current === "continue" && canContinue,
-    );
-    onClose();
-  };
+      if (complete && selectedProject && !convertingRequirementCanContinue(selectedProject)) return "This order cannot continue while drawing review is pending.";
+      return requirement ? validateConvertingRequirement(requirement, complete) : "Select a valid Status.";
+    },
+    persist: (complete) => {
+      if (!requirement) return "Select a valid Status.";
+      if (onSaveRequirement) return onSaveRequirement(requirement);
+      if (usesExistingProject) {
+        if (!selectedProject) return "Select a project.";
+        const save = kind === "tooling" ? saveToolingRequirement : saveRubberRequirement;
+        return save(selectedProject.id, requirement, complete, "repeat", projectSnapshot);
+      }
+      return createStandaloneRequirementOrder(kind, {
+        customer, product, partNo, material, priority, pic: requestedBy,
+        projectDate: orderDate, deadline, description: remark || "-", requirement,
+      }, complete);
+    },
+    onClose,
+    onSaved,
+  });
 
   return (
     <div
@@ -207,7 +185,6 @@ export function StandaloneRequirementModal({
                   const nextMode = event.target.value as RequirementEntryMode;
                   setEntryMode(nextMode);
                   if (nextMode === "manual") setProjectId("");
-                  setError("");
                 }}
               >
                 <option value="existing">Existing project / sample number</option>
@@ -221,7 +198,7 @@ export function StandaloneRequirementModal({
                   setProjectId(event.target.value);
                   const selected = orders.find((order) => order.id === event.target.value);
                   setRequestedBy(selected?.pic === "-" ? "" : selected?.pic ?? "");
-                  setError("");
+                  setProjectSnapshot(selected ? convertingRequirementSnapshot(selected, kind) : undefined);
                 }}>
                   <option value="">Select Order {kindLabel} project...</option>
                   {(project ? [project] : eligibleProjects).map((order) => <option key={order.id} value={order.id}>{order.no} - {order.customer} - {order.product}</option>)}
@@ -348,38 +325,22 @@ export function StandaloneRequirementModal({
             </label>
           </div>
 
-          {error ? <p className="project-form-error" role="alert">{error}</p> : null}
           <footer className="modal-actions">
             <Button type="button" variant="secondary" onClick={onClose}>
               Cancel
             </Button>
-            <Button
-              type="submit"
-              variant="secondary"
-              onClick={() => {
-                submitMode.current = "save";
-              }}
-            >
-              Save {kindLabel}
-            </Button>
+            <Button type="submit" value="draft" variant="secondary">Save {kindLabel}</Button>
             {!project ? <Button
               type="submit"
+              value="continue"
               icon="arrow"
               className={kind === "rubber" ? "rubber-continue-button" : undefined}
-              disabled={!canContinue}
-              title={
-                canContinue
-                  ? undefined
-                  : "Status must be Received to continue"
-              }
-              onClick={() => {
-                submitMode.current = "continue";
-              }}
             >
               Save & Continue
             </Button> : null}
           </footer>
         </form>
+        {dialog}
       </section>
     </div>
   );

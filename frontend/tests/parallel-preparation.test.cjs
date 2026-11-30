@@ -10,6 +10,7 @@ function workflowHarness() {
   const states = [];
   const refs = [];
   const persisted = new Map();
+  let failWrites = false;
   let refCursor = 0;
   let actor = "Farhan";
   let cursor = 0;
@@ -49,7 +50,10 @@ function workflowHarness() {
       return require(specifier);
     };
     new Function("require", "module", "exports", "window", source)(localRequire, loadedModule, loadedModule.exports, {
-      localStorage: { getItem: (key) => persisted.get(key) ?? null, setItem: (key, value) => { persisted.set(key, value); } },
+      localStorage: { getItem: (key) => persisted.get(key) ?? null, setItem: (key, value) => {
+        if (failWrites) throw new Error("Storage unavailable");
+        persisted.set(key, value);
+      } },
     });
     return loadedModule.exports;
   }
@@ -79,12 +83,12 @@ function workflowHarness() {
     invoiceNumber: "INV-" + kind, price: "100", remark: kind + " latest input" });
   const material = (status = "released") => ({ miNumber: "MI-TEST", status, requestedBy: "PIC",
     requestDate: "2026-10-29", material: "Board", quantity: "100", unit: "sheet", remark: "MI latest input" });
-  function save(task, complete = true, status) {
+  function save(task, complete = true, status, mode = "draft") {
     const current = api();
-    if (task === "mi") current.saveMaterialRequest("parallel-project", material(status), complete);
-    else current[task === "tooling" ? "saveToolingRequirement" : "saveRubberRequirement"]("parallel-project", requirement(task, status), complete);
+    if (task === "mi") return current.saveMaterialRequest("parallel-project", material(status), complete);
+    return current[task === "tooling" ? "saveToolingRequirement" : "saveRubberRequirement"]("parallel-project", requirement(task, status), complete, mode);
   }
-  return { api, queue, start, save, states, load, loginAs: (name) => { actor = name; } };
+  return { api, queue, start, save, states, load, failWrites: (fail) => { failWrites = fail; }, loginAs: (name) => { actor = name; } };
 }
 
 test("history follows the logged-in user across account changes without rewriting earlier events", () => {
@@ -262,16 +266,17 @@ for (const kinds of [[], ["rubber"], ["tooling"], ["rubber", "tooling"]]) {
 test("draft saves and incomplete statuses cannot release the shared project", () => {
   const h = workflowHarness();
   h.start(["rubber", "tooling"]);
-  h.save("rubber");
+  assert.equal(h.save("rubber", false), "");
   h.save("tooling");
   h.save("mi", false);
   assert.notEqual(h.api().orders[0].stage, "sample-progress");
   h.save("mi", true, "draft");
   assert.notEqual(h.api().orders[0].stage, "sample-progress");
-  h.save("rubber", true, "ordered");
+  assert.match(h.save("rubber", true, "ordered"), /Received/);
   h.save("mi");
   assert.notEqual(h.api().orders[0].stage, "sample-progress");
-  h.save("rubber", true, "available");
+  assert.match(h.save("rubber", true, "available"), /valid Status/);
+  assert.equal(h.save("rubber"), "");
   assert.equal(h.api().orders[0].stage, "sample-progress");
 });
 
@@ -315,11 +320,42 @@ test("generic handoff cannot bypass unfinished parallel preparation", () => {
 test("repeat orders after Sample Progress retain a single project without reentering preparation", () => {
   const h = workflowHarness();
   h.start(["rubber"]);
-  h.save("rubber"); h.save("mi"); h.save("rubber", false, "ordered");
+  h.save("rubber"); h.save("mi"); h.save("rubber", false, "ordered", "repeat");
   assert.equal(h.api().orders.length, 1);
   assert.equal(h.api().orders[0].stage, "sample-progress");
   assert.equal(h.queue.isInRequirementQueue(h.api().orders[0], "rubber"), false);
   assert.equal(h.queue.materialRequestQueueEntries(h.api().orders[0]).length, 0);
+});
+
+test("Converting completion filters distinguish drafts, independent completions, repeat orders, and cancellation", () => {
+  const h = workflowHarness();
+  const { normalizePersistedOrder } = h.load(path.resolve(__dirname, "../src/components/workflow/workflow-provider.tsx"));
+  const latest = () => normalizePersistedOrder(JSON.parse(JSON.stringify(h.api().orders[0])));
+  h.start(["tooling", "rubber"]);
+  h.save("tooling", false);
+  assert.equal(h.queue.hasConvertingRequirementCompletion(latest(), "tooling"), false);
+  h.save("tooling");
+  assert.equal(h.queue.hasConvertingRequirementCompletion(latest(), "tooling"), true);
+  assert.equal(h.queue.hasConvertingRequirementCompletion(latest(), "rubber"), false);
+  h.save("rubber");
+  h.save("mi");
+  assert.equal(latest().stage, "sample-progress");
+  for (const kind of ["tooling", "rubber"]) {
+    assert.equal(h.queue.isInRequirementQueue(latest(), kind), false);
+    assert.equal(h.queue.isInConvertingRequirementHistory(latest(), kind), true);
+    assert.equal(h.queue.hasConvertingRequirementCompletion(latest(), kind), true);
+  }
+  assert.equal(h.save("tooling", false, "received", "repeat"), "");
+  assert.equal(h.queue.convertingRequirementEditError(latest(), "tooling"), "");
+  assert.equal(h.save("tooling", false, "ordered"), "");
+  assert.equal(latest().toolingOrders.length, 2);
+  assert.equal(h.save("tooling", false), "");
+  assert.equal(latest().toolingOrders.at(-1).status, "received");
+  assert.equal(h.queue.hasConvertingRequirementCompletion(latest(), "tooling"), false);
+  assert.equal(h.queue.hasConvertingRequirementCompletion(latest(), "rubber"), true);
+  assert.equal(h.api().cancelIncomingProject("parallel-project", "Customer cancelled"), "");
+  assert.equal(h.queue.hasConvertingRequirementCompletion(latest(), "rubber"), false);
+  assert.equal(latest().rubberOrders.at(-1).continued, true);
 });
 
 test("Order Tooling queue status mirrors the latest selected requirement status", () => {
@@ -332,7 +368,8 @@ test("Order Tooling queue status mirrors the latest selected requirement status"
     "Ordered",
   );
 
-  h.save("tooling", false, "available");
+  const legacy = h.api().orders[0];
+  legacy.toolingOrders.at(-1).status = "available";
   assert.equal(
     h.queue.requirementQueueDisplay(h.api().orders[0], "tooling").status,
     "-",
@@ -349,7 +386,8 @@ test("Order Rubber queue status mirrors the latest selected requirement status",
     "Ordered",
   );
 
-  h.save("rubber", false, "available");
+  const legacy = h.api().orders[0];
+  legacy.rubberOrders.at(-1).status = "available";
   assert.equal(
     h.queue.requirementQueueDisplay(h.api().orders[0], "rubber").status,
     "-",
@@ -442,7 +480,7 @@ test("Tooling Save & Continue only forwards a ready non-parallel requirement", (
   assert.equal(pending.stage, "converting-production");
   assert.equal(pending.workflow.toolingForwarded, false);
 
-  h.api().saveToolingRequirement("parallel-project", { ...requirement, status: "received" }, true, "draft");
+  h.api().saveToolingRequirement("parallel-project", { ...requirement, status: "received", arrivalDate: "2026-11-04" }, true, "draft");
   const continued = h.api().orders[0];
   assert.equal(continued.workflow.toolingForwarded, true);
   assert.equal(continued.stage, "sample-progress");
@@ -489,7 +527,7 @@ test("Rubber Save Draft and Save & Continue follow the same workflow rules", () 
   assert.equal(pending.stage, "converting-production");
   assert.equal(pending.workflow.rubberForwarded, false);
 
-  h.api().saveRubberRequirement("parallel-project", { ...requirement, status: "received" }, true, "draft");
+  h.api().saveRubberRequirement("parallel-project", { ...requirement, status: "received", arrivalDate: "2026-11-04" }, true, "draft");
   const continued = h.api().orders[0];
   assert.equal(continued.workflow.rubberForwarded, true);
   assert.equal(continued.stage, "sample-progress");
@@ -507,8 +545,8 @@ test("repeat Tooling and Rubber orders remain limited to existing By Production 
 
   const toolingCount = project.toolingOrders.length;
   const rubberCount = project.rubberOrders.length;
-  h.save("tooling", false, "ordered");
-  h.save("rubber", false, "ordered");
+  h.save("tooling", false, "ordered", "repeat");
+  h.save("rubber", false, "ordered", "repeat");
 
   const repeated = h.api().orders[0];
   assert.equal(h.api().orders.length, 1);
@@ -540,16 +578,67 @@ test("cancelled projects leave every preparation queue", () => {
   assert.equal(h.queue.materialRequestQueueEntries(order).length, 0);
 });
 
-test("changing a completed requirement back to Ordered from Incoming Design blocks Sample Progress", () => {
+test("completed preparation rejects direct, stale, and Incoming Design updates", () => {
   const h = workflowHarness();
   h.start(["rubber"]);
+  const snapshot = h.queue.convertingRequirementSnapshot(h.api().orders[0], "rubber");
   h.save("rubber");
-  const values = { ...h.api().orders[0].rubberOrders.at(-1), status: "ordered" };
-  h.api().updateIncomingRequirementDetails("parallel-project", "rubber", values);
+  const before = structuredClone(h.api().orders[0]);
+  const values = { ...before.rubberOrders.at(-1), status: "ordered" };
+  assert.match(h.api().updateIncomingRequirementDetails("parallel-project", "rubber", values), /already been completed/);
+  assert.match(h.api().saveRubberRequirement("parallel-project", values, false), /already been completed/);
+  assert.match(h.api().saveRubberRequirement("parallel-project", values, false, "draft", snapshot), /already been completed/);
+  assert.match(h.api().completeIncomingPreparation("parallel-project", {
+    route: "by_production", preparationOrders: ["rubber"], materialRequested: true, rubberRequirement: values, remark: "",
+  }), /completed order/);
+  assert.deepEqual(h.api().orders[0], before);
   h.save("mi");
-  assert.notEqual(h.api().orders[0].stage, "sample-progress");
-  h.save("rubber");
   assert.equal(h.api().orders[0].stage, "sample-progress");
+});
+
+test("legacy requirement evidence and downstream edit access are resolved per purchase and kind", () => {
+  const h = workflowHarness();
+  h.start(["tooling", "rubber"]);
+  h.save("tooling");
+  h.save("rubber");
+  h.save("mi");
+  const project = h.api().orders[0];
+  for (const kind of ["tooling", "rubber"]) {
+    const key = kind === "tooling" ? "toolingOrders" : "rubberOrders";
+    const [finished] = project[key];
+    const unmarked = { ...finished, continued: undefined };
+    const legacy = { ...project, [key]: [unmarked], processHistory: [] };
+    assert.equal(h.queue.hasConvertingRequirementCompletion(legacy, kind), true);
+    assert.equal(h.queue.convertingRequirementEditError(legacy, kind), h.queue.convertingRequirementLockedMessage);
+
+    const multi = { ...legacy, [key]: [{ ...unmarked, sequence: 1 }, { ...unmarked, sequence: 2 }] };
+    assert.equal(h.queue.hasConvertingRequirementCompletion(multi, kind), false);
+    assert.match(h.queue.convertingRequirementEditError(multi, kind), /current stage/);
+    const activity = { process: `${kind}_requirement`, status: "received", changeSummary: `${kind === "tooling" ? "Tooling" : "Rubber"} order #2 completed.` };
+    assert.equal(h.queue.hasConvertingRequirementCompletion({ ...multi, processHistory: [activity] }, kind), true);
+    assert.equal(h.queue.hasConvertingRequirementCompletion({ ...multi, processHistory: [activity, { ...activity, changeSummary: "Unbound legacy update" }] }, kind), false);
+
+    const repeat = { ...multi, [key]: [finished, { ...unmarked, sequence: 2, status: "ordered", continued: false }] };
+    assert.equal(h.queue.convertingRequirementEditError(repeat, kind), "");
+    const otherBranch = { ...repeat, sourceProjectId: project.id, requirementBranch: kind === "tooling" ? "rubber" : "tooling" };
+    assert.match(h.queue.convertingRequirementEditError(otherBranch, kind), /current stage/);
+  }
+});
+
+test("a failed Converting Continue leaves the last saved draft editable and can be retried", () => {
+  const h = workflowHarness();
+  for (const kind of ["tooling", "rubber"]) {
+    h.start([kind]);
+    assert.equal(h.save(kind, false), "");
+    const draft = structuredClone(h.api().orders[0]);
+    h.failWrites(true);
+    assert.match(h.save(kind), /could not be saved/);
+    assert.deepEqual(h.api().orders[0], draft);
+    assert.equal(h.queue.convertingRequirementEditError(h.api().orders[0], kind), "");
+    h.failWrites(false);
+    assert.equal(h.save(kind), "");
+    assert.match(h.queue.convertingRequirementEditError(h.api().orders[0], kind), /already been completed/);
+  }
 });
 
 test("Offset Material readiness remains in its own queue without downstream routing", () => {

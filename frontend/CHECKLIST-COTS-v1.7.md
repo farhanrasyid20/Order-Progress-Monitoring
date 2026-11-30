@@ -28,7 +28,7 @@ A-R — Revisi Offset
 - [x] A-R4 MI card hilang. Dropdown MI Status mempertahankan pilihan existing dan menambah Completed / Cancelled dengan label yang konsisten.
 - [x] A-R5 Varnish card hilang. Dropdown All / Ordered / Received / Completed / Cancelled.
 - [x] A-R6 Printing card hilang. Dropdown All / Completed / Cancelled dan gate tetap. Card Tooling / Plate tetap seperti existing.
-- [x] Card Order Tooling dan Order Rubber Converting tetap tersedia, termasuk kategori historis yang masih tersimpan. Pilihan form tetap Ordered, Received, dan Cancelled.
+- [x] Card Order Tooling dan Order Rubber Converting memakai All, Ordered, Received, Cancelled, dan Completed. Data historis tetap tersedia melalui All dan Details. Completed mengikuti bukti penerusan pesanan terakhir, termasuk setelah project pindah tahap dan refresh. Pilihan form tetap Ordered, Received, dan Cancelled.
 - [x] Global Cancel Project. Kedua route dan seluruh antrean/cabang yang dimiliki menggunakan Cancelled sebagai prioritas. All, Cancelled, dan Archive tetap tersedia. Satu penyimpanan berdasarkan ID project mencatat alasan dan history, mempertahankan completion, serta menolak konflik tanpa perubahan sebagian. Uji sebelum, selama, setelah preparation dan downstream, refresh, serta stale Edit.
 - [x] Preparation Check Offset. Urutan Prepress, Material, Tooling, Varnish. Prepress dan Material selalu tampil, Tooling/Varnish mengikuti pilihan. Draft netral, hijau hanya completion sah, Cancelled tidak tampil aktif atau sukses. Converting hanya menangani Cancelled.
 - [ ] A-R7 regression A1–A10.2, filter gabungan, persistence, legacy, 4 kombinasi/38 urutan jika gate berubah; checkpoint atas izin.
@@ -37,6 +37,8 @@ B — Converting
 - [ ] B2 field applicable lengkap sebelum Continue; draft parsial valid.
 - [ ] B3 popup invalid dan confirmation; Cancel/OK hanya popup, input utuh; Continue sukses menutup Edit.
 - [ ] B4 lock segera setelah completion, direct/stale call ditolak.
+  - Order Tooling dan Order Rubber: draft Add/Edit tetap editable, termasuk pesanan ulang. Continue memvalidasi receipt dan menampilkan konfirmasi. Record Locked berlaku pada masing-masing pesanan selesai dari tabel dan Details. Verifikasi manual pengguna tetap pending.
+  - Pemeriksaan Completion Lock mencakup ikon pensil Preparation Order di Details Incoming Design. OK hanya menutup popup. Update Preparation dan form stale menolak penulisan ke pesanan selesai. Data legacy ambigu dikenai aturan tahap tanpa klaim completion. Pemeriksaan profil Chrome pengguna tetap pending.
 - [ ] B5 Material Request mengikuti MI Offset tanpa card; Completed dropdown, routing Converting tetap.
 - [ ] B6 persistent queue/filter termasuk Sample Progress; audit gate design approval/MI; Incoming Update/Cancel tetap.
 - [ ] B7 regression kedua route dan checkpoint atas izin.

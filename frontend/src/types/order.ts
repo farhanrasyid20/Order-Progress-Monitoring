@@ -136,6 +136,7 @@ export type RequirementStatus =
 
 export type RequirementRecord = {
   sequence: number;
+  continued?: boolean;
   requirementType: string;
   status: RequirementStatus;
   requestedBy: string;
@@ -148,7 +149,7 @@ export type RequirementRecord = {
   remark: string;
 };
 
-export type RequirementUpdateValues = Omit<RequirementRecord, "sequence">;
+export type RequirementUpdateValues = Omit<RequirementRecord, "sequence" | "continued">;
 
 /**
  * Identifies a requirement order that starts directly from its operational

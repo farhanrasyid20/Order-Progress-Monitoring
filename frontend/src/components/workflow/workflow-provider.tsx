@@ -15,7 +15,7 @@ import { canCancelProject } from "@/lib/active-project";
 import { orders as initialOrders } from "@/data/orders";
 import { canUpdateDrawingStatus } from "@/lib/permissions";
 import { drawingStatusOptions, getDrawingStatus } from "@/lib/drawing-status";
-import { canRecordConvertingRequirement, isParallelPreparationPending, isParallelPreparationComplete, isInRequirementQueue, materialRequestQueueEntries } from "@/lib/requirement-queue";
+import { canAddRepeatRequirement, convertingRequirementCanContinue, convertingRequirementEditError, convertingRequirementSnapshot, hasConvertingRequirementCompletion, validateConvertingRequirement, isParallelPreparationPending, isParallelPreparationComplete, isInRequirementQueue, materialRequestQueueEntries } from "@/lib/requirement-queue";
 import { defaultOffsetPreparationStatus, isOffsetPreparationStatus, normalizePreparationOrderStatus } from "@/lib/offset-preparation-status";
 import {
   appendOffsetPreparationRecords,
@@ -265,7 +265,7 @@ export type WorkflowOrdersContextValue = {
     kind: StandaloneRequirementKind,
     values: StandaloneRequirementOrderValues,
     continueWorkflow: boolean,
-  ) => void;
+  ) => string;
   completeIncomingPreparation: (
     orderNo: string,
     values: PreparationWorkflowUpdate,
@@ -275,7 +275,8 @@ export type WorkflowOrdersContextValue = {
     orderNo: string,
     kind: PreparationOrderKind,
     values: RequirementUpdateValues,
-  ) => void;
+    snapshot?: string,
+  ) => string;
   submitDrawing: (orderNo: string, values: DrawingSubmission) => void;
   completeDesignDecision: (orderNo: string, decision: DesignDecision) => void;
   cancelIncomingProject: (orderId: string, reason: string) => string;
@@ -286,13 +287,15 @@ export type WorkflowOrdersContextValue = {
     values: RequirementUpdateValues,
     continueWorkflow: boolean,
     saveMode?: "draft" | "repeat",
-  ) => void;
+    snapshot?: string,
+  ) => string;
   saveRubberRequirement: (
     orderNo: string,
     values: RequirementUpdateValues,
     continueWorkflow: boolean,
     saveMode?: "draft" | "repeat",
-  ) => void;
+    snapshot?: string,
+  ) => string;
   saveMaterialRequest: (
     orderNo: string,
     values: MaterialRequestValues,
@@ -895,10 +898,6 @@ function applyDesignDecision(order: Order, decision: DesignDecision, currentUser
   };
 }
 
-function withToolingDetailsStatus(order: Order): Order {
-  return withRequirementDetailsStatus(order, "tooling");
-}
-
 function withRequirementDetailsStatus(order: Order, kind: StandaloneRequirementKind): Order {
   const hasDetails = (kind === "tooling" ? order.toolingOrders : order.rubberOrders).length > 0;
   const label = kind === "tooling" ? "Tooling" : "Rubber";
@@ -1375,16 +1374,22 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
       values: StandaloneRequirementOrderValues,
       continueWorkflow: boolean,
     ) => {
-      setOrders((currentOrders) => {
+      const error = validateConvertingRequirement(values.requirement, continueWorkflow);
+      if (error) return error;
+      if (!values.customer.trim() || !values.product.trim()) return "Customer and Product / Component are required.";
+      return commitOrders((currentOrders) => {
         const createdAt = new Date().toISOString();
         const code = nextOrderCode(currentOrders);
         const stage = standaloneRequirementStage(kind);
         const details = workflowStageDetails[stage];
         const mainData = createStandaloneRequirementMainData(code, values);
+        const status = normalizePreparationOrderStatus(values.requirement.status);
+        const nextStage = continueWorkflow && isReadyToContinueRequirement(status) ? nextWorkflowStage[stage] : undefined;
         const requirement = {
           ...values.requirement,
-          status: normalizePreparationOrderStatus(values.requirement.status),
+          status,
           sequence: 1,
+          continued: Boolean(nextStage),
         };
         const kindLabel = kind === "tooling" ? "Tooling" : "Rubber";
         const pic = values.pic.trim() || values.requirement.requestedBy.trim() || "-";
@@ -1441,24 +1446,29 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
           stage,
           progress: details.progress,
         };
-        const nextStage =
-          continueWorkflow && isReadyToContinueRequirement(requirement.status)
-            ? nextStageForOrder(initialOrder)
-            : undefined;
         const completedOrder = nextStage
           ? moveToStage(initialOrder, nextStage)
           : initialOrder;
 
         return [completedOrder, ...currentOrders];
-      });
+      }, kind === "tooling" ? "Tooling" : "Rubber");
     },
-    [currentUserName, moveToStage, setOrders],
+    [currentUserName, moveToStage, commitOrders],
   );
 
   const completeIncomingPreparation = useCallback(
     (orderNo: string, values: PreparationWorkflowUpdate) => {
-      return commitOrders((currentOrders) =>
-        currentOrders.map((order) => {
+      return commitOrders((currentOrders) => {
+        const project = currentOrders.find((order) => matchesOrder(order, orderNo));
+        if (project?.workflow.preparationType === "converting") {
+          if (hasConvertingRequirementCompletion(project, "tooling") || hasConvertingRequirementCompletion(project, "rubber")) {
+            return "The preparation plan contains a completed order and cannot be updated.";
+          }
+          if (project.stage !== "order" || project.workflow.currentStatus === "cancelled" || project.workflow.currentStatus === "completed") {
+            return "The preparation plan can no longer be updated at this stage.";
+          }
+        }
+        return currentOrders.map((order) => {
           if (!matchesOrder(order, orderNo)) return order;
           if (
             order.stage !== "order" ||
@@ -1480,6 +1490,7 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
                 ...values.toolingRequirement,
                 status,
                 sequence: prepared.toolingOrders.length + 1,
+                continued: false,
               }],
             }, {
               process: "tooling_requirement",
@@ -1493,7 +1504,7 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
             const status = normalizePreparationOrderStatus(values.rubberRequirement.status);
             prepared = appendHistory({
               ...prepared,
-              rubberOrders: [...prepared.rubberOrders, { ...values.rubberRequirement, status, sequence: prepared.rubberOrders.length + 1 }],
+              rubberOrders: [...prepared.rubberOrders, { ...values.rubberRequirement, status, sequence: prepared.rubberOrders.length + 1, continued: false }],
             }, {
               process: "rubber_requirement",
               status,
@@ -1506,9 +1517,8 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
             prepared,
             values.route === "offset" ? "offset-prepress" : "design-progress",
           );
-        }),
-        "Preparation plan", orderNo,
-      );
+        });
+      }, "Preparation plan", orderNo);
     },
     [currentUserName, moveToStage, commitOrders],
   );
@@ -1518,17 +1528,19 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
       orderNo: string,
       kind: PreparationOrderKind,
       values: RequirementUpdateValues,
+      snapshot?: string,
     ) => {
       values = { ...values, status: normalizePreparationOrderStatus(values.status) };
-      setOrders((currentOrders) =>
-        currentOrders.map((order) => {
-          if (
-            !matchesOrder(order, orderNo) ||
-            order.stage === "order" ||
-            order.workflow.currentStatus === "cancelled"
-          ) {
-            return order;
-          }
+      return commitOrders((currentOrders) => {
+        const target = currentOrders.find((order) => matchesOrder(order, orderNo));
+        if (!target || target.stage === "order") return "This order is no longer available.";
+        const error = convertingRequirementEditError(target, kind);
+        if (error) return error;
+        if (snapshot !== undefined && convertingRequirementSnapshot(target, kind) !== snapshot) return "This order changed. Reopen Details and try again.";
+        const validationError = validateConvertingRequirement(values, false);
+        if (validationError) return validationError;
+        return currentOrders.map((order) => {
+          if (order.id !== target.id) return order;
 
           const currentRecords = kind === "tooling"
             ? order.toolingOrders
@@ -1537,6 +1549,7 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
           const nextRecord = {
             ...values,
             sequence: previous?.sequence ?? currentRecords.length + 1,
+            continued: false,
           };
           const nextRecords = previous
             ? [...currentRecords.slice(0, -1), nextRecord]
@@ -1545,11 +1558,10 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
           const updatedOrder = kind === "tooling"
             ? { ...order, toolingOrders: nextRecords }
             : { ...order, rubberOrders: nextRecords };
-          if (isParallelPreparationPending(order)) {
-            const ready = isReadyToContinueRequirement(values.status);
-            updatedOrder.workflow = { ...updatedOrder.workflow, ...(kind === "tooling"
-              ? { toolingReady: ready, toolingForwarded: ready && Boolean(order.workflow.toolingForwarded) }
-              : { rubberReady: ready, rubberForwarded: ready && Boolean(order.workflow.rubberForwarded) }) };
+          const forwarded = kind === "tooling" ? order.workflow.toolingForwarded : order.workflow.rubberForwarded;
+          if (!forwarded && isParallelPreparationPending(order)) {
+            const readyKey = kind === "tooling" ? "toolingReady" : "rubberReady";
+            updatedOrder.workflow = { ...updatedOrder.workflow, [readyKey]: values.status === "received" };
           }
 
           return appendHistory(updatedOrder, {
@@ -1559,10 +1571,10 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
             changeSummary: `${label} requirement updated from Incoming Design.`,
             remark: values.remark.trim(),
           });
-        }),
-      );
+        });
+      }, kind === "tooling" ? "Tooling" : "Rubber", orderNo);
     },
-    [currentUserName, setOrders],
+    [currentUserName, commitOrders],
   );
 
   const submitDrawing = useCallback(
@@ -1764,175 +1776,78 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
     [currentUserName, setOrders],
   );
 
-  const saveToolingRequirement = useCallback(
-    (
-      orderNo: string,
-      values: RequirementUpdateValues,
-      continueWorkflow: boolean,
-      saveMode: "draft" | "repeat" = "repeat",
-    ) => {
-      values = { ...values, status: normalizePreparationOrderStatus(values.status) };
-      setOrders((currentOrders) =>
-        currentOrders.map((order) => {
-          const isInitialQueueTask = isInRequirementQueue(order, "tooling");
-          if (
-            !matchesOrder(order, orderNo) ||
-            !canRecordConvertingRequirement(order, "tooling") ||
-            order.workflow.currentStatus === "cancelled"
-          ) {
-            return order;
-          }
+  const saveConvertingRequirement = useCallback((
+    kind: StandaloneRequirementKind,
+    orderNo: string,
+    values: RequirementUpdateValues,
+    continueWorkflow: boolean,
+    saveMode: "draft" | "repeat" = "draft",
+    snapshot?: string,
+  ) => {
+    const label = kind === "tooling" ? "Tooling" : "Rubber";
+    return commitOrders((orders) => {
+      const order = orders.find((item) => matchesOrder(item, orderNo));
+      if (!order) return "This order is no longer available.";
+      const recordsKey = kind === "tooling" ? "toolingOrders" : "rubberOrders";
+      const readyKey = kind === "tooling" ? "toolingReady" : "rubberReady";
+      const forwardedKey = kind === "tooling" ? "toolingForwarded" : "rubberForwarded";
+      const records = order[recordsKey];
+      const previous = records.at(-1);
+      const isInitialQueueTask = isInRequirementQueue(order, kind);
+      const editError = convertingRequirementEditError(order, kind);
+      const repeat = saveMode === "repeat" && Boolean(previous) &&
+        (!isInitialQueueTask || Boolean(editError));
+      if (repeat) {
+        if (!canAddRepeatRequirement(order, kind)) return "A new order cannot be added at this stage.";
+      } else if (editError) return editError;
+      if (snapshot !== undefined && convertingRequirementSnapshot(order, kind) !== snapshot) return "This order changed. Reopen the form and try again.";
+      if (continueWorkflow && !convertingRequirementCanContinue(order)) return "This order cannot continue while drawing review is pending.";
+      const error = validateConvertingRequirement(values, continueWorkflow);
+      if (error) return error;
 
-          const replaceLatestRecord = order.toolingOrders.length > 0 &&
-            (isDrawingReviewPendingStage(order.stage) || saveMode === "draft");
-          const canContinueWorkflow = continueWorkflow && isReadyToContinueRequirement(values.status);
-          const record = {
-            ...values,
-            sequence: replaceLatestRecord
-              ? order.toolingOrders.at(-1)?.sequence ?? order.toolingOrders.length
-              : order.toolingOrders.length + 1,
-          };
-          const updated = appendHistory(
-            {
-              ...order,
-              toolingOrders: replaceLatestRecord
-                ? [...order.toolingOrders.slice(0, -1), record]
-                : [...order.toolingOrders, record],
-            },
-            {
-              process: "tooling_requirement",
-              status: values.status,
-              user: currentUserName,
-              changeSummary: replaceLatestRecord
-                ? isDrawingReviewPendingStage(order.stage)
-                  ? "Tooling requirement updated while drawing review is pending."
-                  : `Tooling draft updated to ${values.status}.`
-                : `Tooling ${values.requirementType} updated to ${values.status}.`,
-              remark: values.remark.trim(),
-            },
-          );
-          if (isInitialQueueTask && isParallelPreparationPending(order)) {
-            const ready = isReadyToContinueRequirement(values.status);
-            const prepared = { ...updated, workflow: {
-              ...updated.workflow, toolingReady: ready,
-              toolingForwarded: ready && (canContinueWorkflow || Boolean(order.workflow.toolingForwarded)),
-            } };
-            return canContinueWorkflow && isParallelPreparationComplete(prepared)
-              ? moveToStage(prepared, "sample-progress")
-              : prepared;
-          }
-          // These preparation details may be edited before drawing approval,
-          // but must remain in their queue and cannot advance the workflow yet.
-          if (isDrawingReviewPendingStage(order.stage)) return updated;
-          if (canContinueWorkflow) {
-            const forwarded = {
-              ...updated,
-              workflow: { ...updated.workflow, toolingReady: isReadyToContinueRequirement(values.status), toolingForwarded: true },
-            };
-            // A repeat order is only an additional record; it must not send a
-            // project that is already in Process/Closing back to Preparation.
-            if (!isInitialQueueTask || !isConvertingRequirementStage(order.stage)) {
-              return forwarded;
-            }
-            // Standalone orders retain their original direct material handoff.
-            if (order.requirementBranch) return moveToStage(forwarded, "material-request");
-            // Request Material deliberately remains independent: it may proceed
-            // even while a supervisor sees another Tooling/Rubber task pending.
-            if (forwarded.workflow.materialRequested) return moveToStage(forwarded, "material-request");
-            // Without MI, wait for a second selected task; the last one sends
-            // the project straight to Sample Process.
-            return hasUnforwardedPreparationOrder(forwarded)
-              ? withToolingDetailsStatus(forwarded)
-              : moveToStage(forwarded, "sample-progress");
-          }
-          return isInitialQueueTask && isConvertingRequirementStage(order.stage)
-            ? withToolingDetailsStatus(updated)
-            : updated;
-        }),
-      );
-    },
-    [currentUserName, moveToStage, setOrders],
+      // A later order must not reset or re-run the handoff of an earlier order.
+      const continuesInitial = isInitialQueueTask && !repeat && !order.workflow[forwardedKey];
+      const isParallel = continuesInitial && isParallelPreparationPending(order);
+      const record = {
+        ...values,
+        sequence: !repeat && previous ? previous.sequence : (previous?.sequence ?? 0) + 1,
+        continued: continueWorkflow,
+      };
+      const updated = appendHistory({
+        ...order,
+        [recordsKey]: repeat || !previous ? [...records, record] : [...records.slice(0, -1), record],
+      }, {
+        process: `${kind}_requirement`,
+        status: values.status,
+        user: currentUserName,
+        changeSummary: continueWorkflow ? `${label} order #${record.sequence} completed.` : `${label} order #${record.sequence} draft saved.`,
+        remark: values.remark.trim(),
+      });
+
+      let next = updated;
+      if (isParallel) {
+        const prepared = { ...updated, workflow: { ...updated.workflow, [readyKey]: values.status === "received", [forwardedKey]: continueWorkflow } };
+        next = continueWorkflow && isParallelPreparationComplete(prepared) ? moveToStage(prepared, "sample-progress") : prepared;
+      } else if (continuesInitial && !isDrawingReviewPendingStage(order.stage)) {
+        if (continueWorkflow) {
+          const forwarded = { ...updated, workflow: { ...updated.workflow, [readyKey]: true, [forwardedKey]: true } };
+          next = !isConvertingRequirementStage(order.stage) ? forwarded
+            : order.requirementBranch || forwarded.workflow.materialRequested ? moveToStage(forwarded, "material-request")
+            : hasUnforwardedPreparationOrder(forwarded) ? withRequirementDetailsStatus(forwarded, kind)
+            : moveToStage(forwarded, "sample-progress");
+        } else if (isConvertingRequirementStage(order.stage)) {
+          next = withRequirementDetailsStatus(updated, kind);
+        }
+      }
+      return orders.map((item) => item.id === order.id ? next : item);
+    }, label, orderNo);
+  }, [currentUserName, moveToStage, commitOrders]);
+
+  const saveToolingRequirement = useCallback<WorkflowOrdersContextValue["saveToolingRequirement"]>(
+    (...args) => saveConvertingRequirement("tooling", ...args), [saveConvertingRequirement],
   );
-
-  const saveRubberRequirement = useCallback(
-    (
-      orderNo: string,
-      values: RequirementUpdateValues,
-      continueWorkflow: boolean,
-      saveMode: "draft" | "repeat" = "repeat",
-    ) => {
-      values = { ...values, status: normalizePreparationOrderStatus(values.status) };
-      setOrders((currentOrders) =>
-        currentOrders.map((order) => {
-          const isInitialQueueTask = isInRequirementQueue(order, "rubber");
-          if (
-            !matchesOrder(order, orderNo) ||
-            !canRecordConvertingRequirement(order, "rubber") ||
-            order.workflow.currentStatus === "cancelled"
-          ) {
-            return order;
-          }
-
-          const replaceLatestRecord = order.rubberOrders.length > 0 &&
-            (isDrawingReviewPendingStage(order.stage) || saveMode === "draft");
-          const canContinueWorkflow = continueWorkflow && isReadyToContinueRequirement(values.status);
-          const record = {
-            ...values,
-            sequence: replaceLatestRecord
-              ? order.rubberOrders.at(-1)?.sequence ?? order.rubberOrders.length
-              : order.rubberOrders.length + 1,
-          };
-          const updated = appendHistory(
-            {
-              ...order,
-              rubberOrders: replaceLatestRecord
-                ? [...order.rubberOrders.slice(0, -1), record]
-                : [...order.rubberOrders, record],
-            },
-            {
-              process: "rubber_requirement",
-              status: values.status,
-              user: currentUserName,
-              changeSummary: replaceLatestRecord
-                ? isDrawingReviewPendingStage(order.stage)
-                  ? "Rubber requirement updated while drawing review is pending."
-                  : `Rubber draft updated to ${values.status}.`
-                : `Rubber ${values.requirementType} updated to ${values.status}.`,
-              remark: values.remark.trim(),
-            },
-          );
-          if (isInitialQueueTask && isParallelPreparationPending(order)) {
-            const ready = isReadyToContinueRequirement(values.status);
-            const prepared = { ...updated, workflow: {
-              ...updated.workflow, rubberReady: ready,
-              rubberForwarded: ready && (canContinueWorkflow || Boolean(order.workflow.rubberForwarded)),
-            } };
-            return canContinueWorkflow && isParallelPreparationComplete(prepared)
-              ? moveToStage(prepared, "sample-progress")
-              : prepared;
-          }
-          if (isDrawingReviewPendingStage(order.stage)) return updated;
-          if (canContinueWorkflow) {
-            const forwarded = {
-              ...updated,
-              workflow: { ...updated.workflow, rubberReady: isReadyToContinueRequirement(values.status), rubberForwarded: true },
-            };
-            if (!isInitialQueueTask || !isConvertingRequirementStage(order.stage)) {
-              return forwarded;
-            }
-            if (order.requirementBranch) return moveToStage(forwarded, "material-request");
-            if (forwarded.workflow.materialRequested) return moveToStage(forwarded, "material-request");
-            return hasUnforwardedPreparationOrder(forwarded)
-              ? withRequirementDetailsStatus(forwarded, "rubber")
-              : moveToStage(forwarded, "sample-progress");
-          }
-          return isInitialQueueTask && isConvertingRequirementStage(order.stage)
-            ? withRequirementDetailsStatus(updated, "rubber")
-            : updated;
-        }),
-      );
-    },
-    [currentUserName, moveToStage, setOrders],
+  const saveRubberRequirement = useCallback<WorkflowOrdersContextValue["saveRubberRequirement"]>(
+    (...args) => saveConvertingRequirement("rubber", ...args), [saveConvertingRequirement],
   );
 
   const saveMaterialRequest = useCallback(

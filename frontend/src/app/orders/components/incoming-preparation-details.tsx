@@ -5,6 +5,8 @@ import { Badge } from "@/components/ui/badge";
 import { Icon } from "@/components/ui/icon";
 import { StandaloneRequirementModal } from "@/app/converting/components/standalone-requirement-modal";
 import { useWorkflowOrders } from "@/components/workflow/workflow-provider";
+import { convertingRequirementEditError, convertingRequirementSnapshot } from "@/lib/requirement-queue";
+import { PreparationSaveDialog } from "@/app/offset/components/offset-continue-confirmation";
 import { canCancelProject, isActiveProject } from "@/lib/active-project";
 import { canUpdateDrawingStatus } from "@/lib/permissions";
 import { drawingStatusOptions, getDrawingStatus } from "@/lib/drawing-status";
@@ -24,7 +26,13 @@ type PreparationDraft = Omit<PreparationWorkflowUpdate, "preparationOrders"> & {
   preparationOrders: Array<PreparationOrderKind | null>;
 };
 
-type RequirementEditor = { order: Order; kind: PreparationOrderKind };
+type RequirementEditor = {
+  order: Order;
+  kind: PreparationOrderKind;
+  planning: boolean;
+  initialRequirement?: RequirementUpdateValues;
+  lock: string;
+};
 
 export type IncomingPreparationDetailsProps = {
   order: Order;
@@ -45,12 +53,14 @@ const preparationOrderOptions: readonly { value: PreparationOrderKind; label: st
 
 function valuesFromRecord(record: RequirementRecord | undefined): RequirementUpdateValues | undefined {
   if (!record) return undefined;
-  const { sequence, ...values } = record;
+  const { sequence, continued, ...values } = record;
   void sequence;
+  void continued;
   return values;
 }
 
 function selectedOrdersFromWorkflow(order: Order): PreparationOrderKind[] {
+  if (order.requirementBranch) return [order.requirementBranch];
   const stored = order.workflow.preparationOrders;
   if (stored?.length) return [...new Set(stored)];
   if (order.workflow.productionOrder === "tooling_and_rubber") return ["tooling", "rubber"];
@@ -184,18 +194,29 @@ export function IncomingPreparationDetails({ order, onCancel, onUpdatePreparatio
       return next;
     });
   };
-  const saveRequirementDetail = (
-    kind: PreparationOrderKind,
-    requirement: RequirementUpdateValues,
-  ) => {
-    if (isPreparation) {
-      updateDraft(order, kind === "tooling"
+  const openRequirement = (kind: PreparationOrderKind) => {
+    setRequirementEditor({
+      order, kind, planning: isPreparation,
+      initialRequirement: isPreparation ? requirementFor(kind) : valuesFromRecord(
+        (kind === "tooling" ? order.toolingOrders : order.rubberOrders).at(-1),
+      ),
+      lock: convertingRequirementEditError(order, kind, isPreparation),
+    });
+  };
+
+  const saveRequirementDetail = (editor: RequirementEditor, requirement: RequirementUpdateValues) => {
+    if (editor.planning) {
+      if (!isPreparation) return "The preparation plan has changed. Reopen Details and try again.";
+      const error = convertingRequirementEditError(order, editor.kind, true);
+      if (error) return error;
+      updateDraft(order, editor.kind === "tooling"
         ? { toolingRequirement: requirement }
         : { rubberRequirement: requirement });
       return;
     }
 
-    updateIncomingRequirementDetails(order.id, kind, requirement);
+    return updateIncomingRequirementDetails(editor.order.id, editor.kind, requirement,
+      convertingRequirementSnapshot(editor.order, editor.kind));
   };
 
   return <section className="project-form-section">
@@ -238,7 +259,7 @@ export function IncomingPreparationDetails({ order, onCancel, onUpdatePreparatio
                 <option value="">Select preparation order...</option>
                 {preparationOrderOptions.map((option) => <option key={option.value} value={option.value} disabled={selectedKinds.includes(option.value) && option.value !== kind}>{option.label}</option>)}
               </select>
-              {kind ? <button type="button" className="table-action" disabled={isCancelled || (isPreparation && preparationOrderLocked)} aria-label={`Edit ${kindLabel(kind)} for ${order.no}`} title={detailSaved ? `Edit ${kindLabel(kind)} detail` : `Add ${kindLabel(kind)} detail`} onClick={() => setRequirementEditor({ order, kind })}><Icon name="pen" size={15} /></button> : null}
+              {kind ? <button type="button" className="table-action" disabled={isCancelled || (isPreparation && preparationOrderLocked)} aria-label={`Edit ${kindLabel(kind)} for ${order.no}`} title={detailSaved ? `Edit ${kindLabel(kind)} detail` : `Add ${kindLabel(kind)} detail`} onClick={() => openRequirement(kind)}><Icon name="pen" size={15} /></button> : null}
               {!detailSaved ? <button type="button" className="table-action preparation-row-remove" disabled={isCancelled || !isPreparation} aria-label={`Remove preparation order ${index + 1}`} title="Remove preparation order" onClick={() => updateDraft(order, { preparationOrders: draft.preparationOrders.filter((_, rowIndex) => rowIndex !== index) })}><Icon name="close" size={14} /></button> : null}
             </div>;
           })}
@@ -269,7 +290,11 @@ export function IncomingPreparationDetails({ order, onCancel, onUpdatePreparatio
       <button type="button" className="table-cancel-button" disabled={!canCancel} title={canCancel ? "Cancel this project" : isCancelled ? "This project has already been cancelled" : "This project has already been completed"} onClick={() => { if (canCancel) onCancel(order); }}><Icon name="close" size={14} /> Cancel</button>
     </div>
 
-    {requirementEditor ? <StandaloneRequirementModal kind={requirementEditor.kind} project={requirementEditor.order} initialRequirement={requirementFor(requirementEditor.kind)} saveImmediately={!isPreparation} hideReceivedDate onSaveRequirement={(requirement) => saveRequirementDetail(requirementEditor.kind, requirement)} onClose={() => setRequirementEditor(null)} /> : null}
+    {requirementEditor ? (() => {
+      const close = () => setRequirementEditor(null);
+      return requirementEditor.lock ? <PreparationSaveDialog title="Record Locked" message={requirementEditor.lock} onCancel={close} />
+        : <StandaloneRequirementModal kind={requirementEditor.kind} project={requirementEditor.order} initialRequirement={requirementEditor.initialRequirement} saveImmediately={!requirementEditor.planning} hideReceivedDate onSaveRequirement={(requirement) => saveRequirementDetail(requirementEditor, requirement)} onClose={close} />;
+    })() : null}
   </section>;
 }
 

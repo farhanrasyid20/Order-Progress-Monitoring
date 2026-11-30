@@ -118,10 +118,9 @@ test("Tooling Edit and Rubber Edit pass Save & Continue as a draft-mode continua
     [tooling, "saveToolingRequirement"],
     [rubber, "saveRubberRequirement"],
   ]) {
-    assert.match(source, /const continueWorkflow = submitMode\.current === "continue";/);
-    assert.match(source, new RegExp(`${save}\\([\\s\\S]*?continueWorkflow,[\\s\\S]*?"draft"`, "s"));
-    assert.match(source, /disabled=\{!canContinue\}/);
-    assert.match(source, /submitMode\.current = "continue";/);
+    assert.match(source, /useRequirementSave/);
+    assert.ok(source.includes(save + '(order.id, values, complete, "draft", convertingRequirementSnapshot'));
+    assert.match(source, /value="continue"/);
   }
 });
 
@@ -149,32 +148,23 @@ test("Add Tooling and Add Rubber keep fulfilment fields optional, while Edit req
   }
 });
 
-test("Add Rubber keeps Save & Continue limited to ready statuses", () => {
+test("Add Tooling and Rubber share confirmation and validate again before saving", () => {
   const source = sourceFile("app/converting/components/standalone-requirement-modal.tsx");
-
-  assert.match(source, /<form className="modal-form" onSubmit=\{handleSubmit\} noValidate>/);
-  assert.match(source, /submitMode\.current === "continue" && canContinue/);
-  assert.match(source, /!project \? <Button[\s\S]*?Save & Continue/s);
-  assert.match(source, /Status must be Received to continue/);
-  assert.match(source, /\{error \? <p className="project-form-error" role="alert">\{error\}<\/p> : null\}\s*<footer className="modal-actions">/);
+  const save = sourceFile("app/converting/components/requirement-save.tsx");
+  assert.match(source, /validateConvertingRequirement\(requirement, complete\)/);
+  assert.match(save, /validate\(complete\) \|\| persist\(complete\)/);
+  assert.match(save, /confirmLabel="Continue"/);
 });
 
-test("manual Add Rubber continues ready orders to Material Request and retains non-ready orders", () => {
-  for (const readyStatus of ["received", "available"]) {
-    const harness = workflowHarness();
-    harness.api().createStandaloneRequirementOrder("rubber", manualRubberValues(readyStatus), true);
-    const order = harness.api().orders[0];
-
-    assert.equal(order.rubberOrders.at(-1).status, readyStatus);
-    assert.equal(order.stage, "material-request");
-  }
-
+test("manual Add Rubber validates Continue and preserves its Material Request handoff", () => {
   const harness = workflowHarness();
-  harness.api().createStandaloneRequirementOrder("rubber", manualRubberValues("ordered"), true);
+  const values = manualRubberValues("received");
+  assert.match(harness.api().createStandaloneRequirementOrder("rubber", values, true), /Received Date/);
+  values.requirement.arrivalDate = "2026-11-04";
+  assert.equal(harness.api().createStandaloneRequirementOrder("rubber", values, true), "");
   const order = harness.api().orders[0];
-
-  assert.equal(order.rubberOrders.at(-1).status, "ordered");
-  assert.equal(order.stage, "rubber-order-setting");
+  assert.equal(order.rubberOrders.at(-1).continued, true);
+  assert.equal(order.stage, "material-request");
 });
 
 test("manual Add Rubber saves an Ordered record without receipt details", () => {

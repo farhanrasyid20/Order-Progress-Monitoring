@@ -10,6 +10,7 @@ import { buildRubberExportReport } from "@/lib/date-range-export";
 /** Queue for projects and standalone orders being configured for rubber. */
 export function RubberOrderSettingView() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [toast, setToast] = useState("");
 
   return (
     <>
@@ -28,14 +29,18 @@ export function RubberOrderSettingView() {
         queueCopy="Projects with Rubber planned from Incoming Design"
         dateRangeExport={buildRubberExportReport}
         convertingTableFilter="rubber"
-        renderEditModal={({ order, onClose }) => (
-          <RubberEditModal order={order} onClose={onClose} />
+        renderEditModal={({ order, onClose, onPreparationSaved }) => (
+          <RubberEditModal order={order} onClose={onClose} onSaved={(completed) => onPreparationSaved?.(completed ? "continue" : "draft")} />
         )}
       />
 
       {isAddModalOpen ? (
-        <StandaloneRequirementModal kind="rubber" onClose={() => setIsAddModalOpen(false)} />
+        <StandaloneRequirementModal kind="rubber" onClose={() => setIsAddModalOpen(false)} onSaved={(completed) => {
+          setToast(completed ? "Rubber order was completed." : "Rubber draft was saved.");
+          window.setTimeout(() => setToast(""), 3200);
+        }} />
       ) : null}
+      {toast && <div className="toast-message" role="status">{toast}</div>}
     </>
   );
 }

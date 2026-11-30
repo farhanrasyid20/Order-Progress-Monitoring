@@ -10,6 +10,7 @@ import { buildToolingExportReport } from "@/lib/date-range-export";
 /** Queue for approved projects and standalone tooling orders. */
 export function ToolingProgressView() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [toast, setToast] = useState("");
 
   return (
     <>
@@ -28,14 +29,18 @@ export function ToolingProgressView() {
         queueCopy="Projects with Tooling planned from Incoming Design"
         dateRangeExport={buildToolingExportReport}
         convertingTableFilter="tooling"
-        renderEditModal={({ order, onClose }) => (
-          <ToolingEditModal order={order} onClose={onClose} />
+        renderEditModal={({ order, onClose, onPreparationSaved }) => (
+          <ToolingEditModal order={order} onClose={onClose} onSaved={(completed) => onPreparationSaved?.(completed ? "continue" : "draft")} />
         )}
       />
 
       {isAddModalOpen ? (
-        <StandaloneRequirementModal kind="tooling" onClose={() => setIsAddModalOpen(false)} />
+        <StandaloneRequirementModal kind="tooling" onClose={() => setIsAddModalOpen(false)} onSaved={(completed) => {
+          setToast(completed ? "Tooling order was completed." : "Tooling draft was saved.");
+          window.setTimeout(() => setToast(""), 3200);
+        }} />
       ) : null}
+      {toast && <div className="toast-message" role="status">{toast}</div>}
     </>
   );
 }

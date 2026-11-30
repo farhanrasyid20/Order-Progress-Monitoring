@@ -11,7 +11,8 @@ import { TablePagination } from "@/components/ui/table-pagination";
 import { useTablePagination } from "@/components/ui/use-table-pagination";
 import { DateRangeExportControls } from "@/components/ui/date-range-export-controls";
 import { useWorkflowOrders } from "@/components/workflow/workflow-provider";
-import { hasCancelledConvertingQueueEntry, isInRequirementQueue, requirementQueueDisplay, materialRequestQueueEntries } from "@/lib/requirement-queue";
+import { convertingRequirementEditError, hasCancelledConvertingQueueEntry, hasConvertingRequirementCompletion, isInConvertingRequirementHistory, isInRequirementQueue, requirementQueueDisplay, materialRequestQueueEntries } from "@/lib/requirement-queue";
+import { PreparationSaveDialog } from "@/app/offset/components/offset-continue-confirmation";
 import { isInOffsetQueue, isOffsetQueueCompleted, isOffsetQueueStage } from "@/lib/offset-queue";
 import { canEditOffsetVarnish, hasValidOffsetVarnishCompletion } from "@/lib/offset-preparation";
 import { canRequestOffsetPreparationEdit } from "@/lib/offset-readiness";
@@ -47,16 +48,6 @@ export type QueueTableFilterConfig = {
   filters: readonly QueueTableFilter[];
 };
 
-const convertingRequirementStatusOptions: readonly RecordFilterOption[] = [
-  { value: "ordered", label: "Ordered" },
-  { value: "received", label: "Received" },
-  { value: "available", label: "Available / Existing" },
-  { value: "on_hold", label: "On Hold" },
-  { value: "repair", label: "Repair" },
-  { value: "issue", label: "Issue / Reorder" },
-  { value: "cancelled", label: "Cancelled" },
-];
-
 const materialStatusOptions: readonly RecordFilterOption[] = [
   { value: "draft", label: "Draft" },
   { value: "requested", label: "Requested" },
@@ -90,8 +81,7 @@ function recordPicFor(order: Order, kind: ConvertingTableFilterKind) {
 }
 
 function filterOptionsFor(kind: ConvertingTableFilterKind) {
-  if (kind === "offset-tooling") return [...offsetPreparationStatusOptions, completedOption];
-  if (kind === "tooling" || kind === "rubber") return convertingRequirementStatusOptions;
+  if (kind === "offset-tooling" || kind === "tooling" || kind === "rubber") return [...offsetPreparationStatusOptions, completedOption];
   return kind === "material" ? [...materialStatusOptions, { value: "cancelled", label: "Cancelled" }] : offsetPreparationStatusOptions;
 }
 
@@ -141,18 +131,21 @@ export function WorkflowStageView({
   const [recordStatus, setRecordStatus] = useState("");
   const [queueFilterValues, setQueueFilterValues] = useState<Record<string, string>>({});
   const offsetQueueStage = isOffsetQueueStage(stage) ? stage : undefined;
+  const convertingRequirement = stage === "tooling-progress" ? "tooling" : stage === "rubber-order-setting" ? "rubber" : undefined;
   const queueOrders = useMemo(
-    () => stage === "tooling-progress" || stage === "rubber-order-setting"
-      ? orders.filter((order) => isInRequirementQueue(order, stage === "tooling-progress" ? "tooling" : "rubber") || hasCancelledConvertingQueueEntry(order, stage))
-        .map((order) => order.workflow.currentStatus === "cancelled" ? order : requirementQueueDisplay(order, stage === "tooling-progress" ? "tooling" : "rubber"))
+    () => convertingRequirement
+      ? orders.filter((order) => isInRequirementQueue(order, convertingRequirement) || isInConvertingRequirementHistory(order, convertingRequirement) || hasCancelledConvertingQueueEntry(order, stage))
+        .map((order) => order.workflow.currentStatus === "cancelled" ? order : requirementQueueDisplay(order, convertingRequirement))
       : stage === "material-request" ? orders.filter((order) => order.workflow.preparationType === "converting").flatMap((order) => hasCancelledConvertingQueueEntry(order, stage) ? [order] : materialRequestQueueEntries(order))
       : offsetQueueStage ? orders.filter((order) => isInOffsetQueue(order, offsetQueueStage))
       : orders.filter((order) => order.stage === stage || (stage === "sample-progress" && hasCancelledConvertingQueueEntry(order, stage))),
-    [offsetQueueStage, orders, stage],
+    [convertingRequirement, offsetQueueStage, orders, stage],
   );
   const completedOrderIds = useMemo(() => new Set(offsetQueueStage
     ? queueOrders.filter((order) => isOffsetQueueCompleted(order, offsetQueueStage)).map((order) => order.id)
-    : []), [offsetQueueStage, queueOrders]);
+    : convertingRequirement
+      ? queueOrders.filter((order) => hasConvertingRequirementCompletion(order, convertingRequirement)).map((order) => order.id)
+      : []), [convertingRequirement, offsetQueueStage, queueOrders]);
   const picOptions = useMemo(
     () => convertingTableFilter
       ? Array.from(new Set(queueOrders.map((order) => recordPicFor(order, convertingTableFilter))))
@@ -166,7 +159,7 @@ export function WorkflowStageView({
     })
     : [], [queueOrders, queueTableFilters]);
   const filteredQueueOrders = useMemo(() => {
-    const completedOnly = Boolean(offsetQueueStage && recordStatus === completedOption.value);
+    const completedOnly = recordStatus === completedOption.value;
     const visibleQueue = completedOnly ? queueOrders.filter((order) => completedOrderIds.has(order.id)) : queueOrders;
     if (queueTableFilters) {
       const normalizedQuery = query.trim().toLowerCase();
@@ -185,7 +178,7 @@ export function WorkflowStageView({
 
       return matchesQuery && matchesPic && matchesStatus;
     });
-  }, [completedOrderIds, convertingTableFilter, offsetQueueStage, pic, query, queueFilterValues, queueOrders, queueTableFilters, recordStatus]);
+  }, [completedOrderIds, convertingTableFilter, pic, query, queueFilterValues, queueOrders, queueTableFilters, recordStatus]);
   const pagination = useTablePagination(filteredQueueOrders);
   const exportReport = useMemo(
     () => dateRangeExport ? dateRangeExport(orders) : null,
@@ -194,12 +187,15 @@ export function WorkflowStageView({
   const resetPage = pagination.resetPage;
   const hasRecordFilterCards = Boolean(convertingTableFilter && convertingTableFilter !== "sample");
   const historyDetailsStage = stage === "offset-material-request" ? "material" : stage === "offset-plate" ? "tooling" : stage === "offset-varnish" ? "varnish" : stage === "offset-press" ? "printing" : undefined;
-  const displayedHistoryOrder = offsetQueueStage && historyOrder ? orders.find((order) => order.id === historyOrder.id) ?? historyOrder : historyOrder;
-  const canRequestPreparationEdit = displayedHistoryOrder && displayedHistoryOrder.workflow.currentStatus !== "cancelled" && (stage === "offset-plate" ||
+  const displayedHistoryOrder = (offsetQueueStage || convertingRequirement) && historyOrder ? orders.find((order) => order.id === historyOrder.id) ?? historyOrder : historyOrder;
+  const canRequestPreparationEdit = displayedHistoryOrder && displayedHistoryOrder.workflow.currentStatus !== "cancelled" && (convertingRequirement || stage === "offset-plate" ||
     (stage === "offset-prepress" && canRequestOffsetPreparationEdit(displayedHistoryOrder, "prepress")) ||
     (stage === "offset-material-request" && canRequestOffsetPreparationEdit(displayedHistoryOrder, "material")) ||
     (stage === "offset-varnish" && (canEditOffsetVarnish(displayedHistoryOrder) || hasValidOffsetVarnishCompletion(displayedHistoryOrder))));
-  const preparationLabel = stage === "offset-prepress" ? "Prepress" : stage === "offset-material-request" ? "Material / MI" : stage === "offset-varnish" ? "Block / Spot Varnish" : undefined;
+  const preparationLabel = convertingRequirement === "tooling" ? "Tooling" : convertingRequirement === "rubber" ? "Rubber"
+    : stage === "offset-prepress" ? "Prepress" : stage === "offset-material-request" ? "Material / MI" : stage === "offset-varnish" ? "Block / Spot Varnish" : undefined;
+  const editError = convertingRequirement && editingOrder
+    ? convertingRequirementEditError(editingOrder, convertingRequirement) : "";
   const statusPresentation: QueueStatusPresentation | undefined = stage === "tooling-progress"
     ? "tooling"
     : stage === "rubber-order-setting"
@@ -265,7 +261,7 @@ export function WorkflowStageView({
           options={hasRecordFilterCards && convertingTableFilter ? filterOptionsFor(convertingTableFilter) : [completedOption]}
           selectedValue={recordStatus}
           totalCount={queueOrders.length}
-          countForValue={(value) => offsetQueueStage && value === completedOption.value ? completedOrderIds.size
+          countForValue={(value) => value === completedOption.value ? completedOrderIds.size
             : convertingTableFilter ? queueOrders.filter((order) => recordStatusFor(order, convertingTableFilter) === value).length : 0}
           onChange={(value) => {
             setRecordStatus(value);
@@ -316,7 +312,7 @@ export function WorkflowStageView({
           window.setTimeout(() => setToastMessage(""), 3200);
         } : undefined} offsetDetails={stage.startsWith("offset-")} showOffsetPrepressPreparation={stage === "offset-prepress"} offsetPreparationDetails={historyDetailsStage} requirementKind={stage === "tooling-progress" ? "tooling" : stage === "rubber-order-setting" ? "rubber" : undefined} materialRequest={stage === "material-request" || stage === "offset-material-request"} sampleProgress={stage === "sample-progress"} />
       ) : null}
-      {editingOrder && renderEditModal({
+      {editError ? <PreparationSaveDialog title="Record Locked" message={editError} onCancel={() => setEditingOrder(null)} /> : editingOrder && renderEditModal({
         order: editingOrder,
         onClose: () => setEditingOrder(null),
         onPreparationSaved: preparationLabel ? (action) => {

@@ -4,12 +4,13 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import type { OffsetPreparationSaveAction } from "@/types/order";
 
-function OffsetContinueConfirmation({ onCancel, onConfirm, message, title, closeBeforeConfirm }: {
+function OffsetContinueConfirmation({ onCancel, onConfirm, message, title, closeBeforeConfirm, confirmLabel = "Confirm" }: {
   onCancel: () => void;
   onConfirm?: () => string | void;
   message?: string;
   title?: string;
   closeBeforeConfirm?: boolean;
+  confirmLabel?: string;
 }) {
   const titleId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -41,11 +42,13 @@ function OffsetContinueConfirmation({ onCancel, onConfirm, message, title, close
       {error && <p className="project-save-error" role="alert">{error}</p>}
       <footer className="modal-actions">
         <Button type="button" variant={onConfirm ? "secondary" : "primary"} autoFocus onClick={dismiss}>{onConfirm ? "Cancel" : "OK"}</Button>
-        {onConfirm && <Button type="button" onClick={confirm}>Confirm</Button>}
+        {onConfirm && <Button type="button" onClick={confirm}>{confirmLabel}</Button>}
       </footer>
     </div>
   </dialog>;
 }
+
+export { OffsetContinueConfirmation as PreparationSaveDialog };
 
 export function useOffsetContinueConfirmation(onConfirm: () => void) {
   const [open, setOpen] = useState(false);
