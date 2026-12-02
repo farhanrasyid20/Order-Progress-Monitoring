@@ -122,7 +122,7 @@ export function WorkflowStageView({
   renderEditModal,
   editActionLabel,
 }: WorkflowStageViewProps) {
-  const { orders } = useWorkflowOrders();
+  const { orders, editProject } = useWorkflowOrders();
   const [editingOrder, setEditingOrder] = useState<Order | null>(null);
   const [historyOrder, setHistoryOrder] = useState<Order | null>(null);
   const [toastMessage, setToastMessage] = useState("");
@@ -189,7 +189,6 @@ export function WorkflowStageView({
   const historyDetailsStage = stage === "offset-material-request" ? "material" : stage === "offset-plate" ? "tooling" : stage === "offset-varnish" ? "varnish" : stage === "offset-press" ? "printing" : undefined;
   const displayedHistoryOrder = (offsetQueueStage || convertingRequirement) && historyOrder ? orders.find((order) => order.id === historyOrder.id) ?? historyOrder : historyOrder;
   const canRequestPreparationEdit = displayedHistoryOrder && displayedHistoryOrder.workflow.currentStatus !== "cancelled" && (convertingRequirement || stage === "offset-plate" ||
-    (stage === "offset-prepress" && canRequestOffsetPreparationEdit(displayedHistoryOrder, "prepress")) ||
     (stage === "offset-material-request" && canRequestOffsetPreparationEdit(displayedHistoryOrder, "material")) ||
     (stage === "offset-varnish" && (canEditOffsetVarnish(displayedHistoryOrder) || hasValidOffsetVarnishCompletion(displayedHistoryOrder))));
   const preparationLabel = convertingRequirement === "tooling" ? "Tooling" : convertingRequirement === "rubber" ? "Rubber"
@@ -304,7 +303,11 @@ export function WorkflowStageView({
       </OrderCard>
 
       {displayedHistoryOrder ? (
-        <ProjectHistoryModal order={displayedHistoryOrder} onClose={() => setHistoryOrder(null)} onEditPreparation={canRequestPreparationEdit ? () => setEditingOrder(displayedHistoryOrder) : undefined} onToolingDraftSaved={stage === "offset-prepress" ? () => {
+        <ProjectHistoryModal order={displayedHistoryOrder} onClose={() => setHistoryOrder(null)}
+          onEditProject={stage === "offset-prepress" && displayedHistoryOrder.workflow.currentStatus !== "cancelled"
+            ? (values) => editProject(displayedHistoryOrder.id, values, "offset-prepress")
+            : undefined}
+          onEditPreparation={canRequestPreparationEdit ? () => setEditingOrder(displayedHistoryOrder) : undefined} onToolingDraftSaved={stage === "offset-prepress" ? () => {
           setToastMessage(`Tooling / Plate draft for ${displayedHistoryOrder.no} was saved.`);
           window.setTimeout(() => setToastMessage(""), 3200);
         } : undefined} onPreparationUpdated={stage === "offset-prepress" ? () => {

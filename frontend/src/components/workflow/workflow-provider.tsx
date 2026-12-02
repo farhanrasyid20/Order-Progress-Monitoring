@@ -260,7 +260,7 @@ export type WorkflowOrdersContextValue = {
   manualOffsetToolingRecords: ManualOffsetToolingRecord[];
   nextProjectCode: string;
   addProject: (values: ProjectFormValues) => string;
-  editProject: (orderNo: string, values: ProjectFormValues) => string;
+  editProject: (orderNo: string, values: ProjectFormValues, source?: "offset-prepress") => string;
   createStandaloneRequirementOrder: (
     kind: StandaloneRequirementKind,
     values: StandaloneRequirementOrderValues,
@@ -1675,11 +1675,14 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
     }, "Project cancellation", undefined, belongsToProject);
   }, [currentUserName, commitOrders]);
 
-  const editProject = useCallback((orderNo: string, values: ProjectFormValues) => {
+  const editProject = useCallback((orderNo: string, values: ProjectFormValues, source?: "offset-prepress") => {
     const fileUrl = values.designFile ? URL.createObjectURL(values.designFile) : null;
     if (fileUrl) designFileUrls.current.push(fileUrl);
     const error = commitOrders((currentOrders) => {
       const current = currentOrders.find((order) => matchesOrder(order, orderNo));
+      if (source === "offset-prepress" && (current?.workflow.preparationType !== "offset" || current.workflow.currentStatus === "cancelled")) {
+        return "This Offset project can no longer be edited.";
+      }
       if (current && current.stage !== "order" && current.workflow.preparationType !== values.preparationType &&
           (current.workflow.preparationType === "offset" || values.preparationType === "offset")) {
         return "The preparation type cannot be changed after the project has entered its workflow.";
@@ -1745,7 +1748,9 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
           process: "project_updated",
           status: "updated",
           user: currentUserName,
-          changeSummary: "Project data edited from Incoming Design details.",
+          changeSummary: source === "offset-prepress"
+            ? "Project data edited from Offset Prepress details."
+            : "Project data edited from Incoming Design details.",
           remark: values.mainData.remark.trim(),
         });
       });
