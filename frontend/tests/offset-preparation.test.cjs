@@ -1159,7 +1159,12 @@ test("Offset status filters exclude cancelled projects from Completed and retain
     if (stage !== "offset-press") {
       assert.match(html, /<button[^>]+aria-label="Edit 2611001"(?![^>]*disabled)[^>]*>/);
       assert.match(html, /class="offset-preparation-status-complete">(?:Received|Released|Proof: Ready)/);
-      assert.equal(typeof details.onEditPreparation, "function");
+      if (stage === "offset-prepress") {
+        assert.equal(typeof details.onEditProject, "function");
+        assert.equal(details.onEditPreparation, undefined);
+      } else {
+        assert.equal(typeof details.onEditPreparation, "function");
+      }
       assert.doesNotMatch(renderToStaticMarkup(React.createElement(OrderTable, { ...table, orders: [draft] })), /offset-preparation-status-complete/);
     }
     else assert.match(html, /<button[^>]+aria-label="Edit 2611001"(?![^>]*disabled)[^>]*>/);
@@ -1248,6 +1253,58 @@ test("Intern sidebar shows direct workspace links without process groups", () =>
   assert.doesNotMatch(dashboard + archive, /aria-label="0 projects"/);
   assert.doesNotMatch(html, /nav-flow|>Converting<|>Offset</);
   assert.ok(!html.includes("Tooling / Plate"));
+});
+
+test("Prepress Details edits the project and shows the saved data and history on return", () => {
+  const h = providerHarness();
+  let editing = false;
+  const mocks = new Map([["react", {
+    ...require("react"),
+    useEffect: () => {},
+    useId: () => "prepress-project",
+    useState: () => [editing, (value) => { editing = value; }],
+  }]]);
+  const { ProjectHistoryModal } = loadTypeScriptWithMocks(
+    path.resolve(__dirname, "../src/components/workflow/project-history-modal.tsx"), mocks,
+  );
+  const order = () => h.api().orders[0];
+  const projectId = order().id;
+  const render = () => ProjectHistoryModal({
+    order: order(), offsetDetails: true, onClose() {},
+    onEditProject: (values) => h.api().editProject(projectId, values, "offset-prepress"),
+  });
+  function findEdit(node) {
+    if (Array.isArray(node)) return node.map(findEdit).find(Boolean);
+    if (node?.props?.children === "Edit") return node.props;
+    return node?.props ? findEdit(node.props.children) : undefined;
+  }
+  findEdit(render()).onClick();
+  const form = render();
+  assert.equal(form.type.name, "AddProjectModal");
+  assert.equal(form.props.order.id, projectId);
+  assert.equal(form.props.onSubmit({
+    preparationType: "offset",
+    mainData: { ...order().mainData, component: "Updated Prepress Project" },
+    pic: order().pic,
+    projectDate: "",
+    deadline: "",
+  }), "");
+  form.props.onClose();
+
+  assert.equal(editing, false);
+  const { ProjectHistoryModal: LiveDetails } = loadTypeScript(
+    path.resolve(__dirname, "../src/components/workflow/project-history-modal.tsx"),
+  );
+  const html = require("react-dom/server").renderToStaticMarkup(
+    require("react").createElement(LiveDetails, { order: order(), offsetDetails: true, onClose() {} }),
+  );
+  assert.match(html, /Updated Prepress Project/);
+  assert.match(html, /Project data edited from Offset Prepress details/);
+  assert.equal(order().stage, "offset-prepress");
+  assert.equal(order().offsetPrepress, form.props.order.offsetPrepress);
+  const saved = providerHarness(h.storage).api().orders[0];
+  assert.equal(saved.mainData.component, "Updated Prepress Project");
+  assert.equal(saved.processHistory.at(-1).process, "project_updated");
 });
 
 test("Offset Continue confirmation defers saves, and Cancel keeps all five editors open", () => {

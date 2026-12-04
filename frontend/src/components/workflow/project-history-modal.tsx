@@ -5,12 +5,13 @@ import { OffsetPrepressPreparationDetails } from "./offset-prepress-preparation-
 import { OffsetProjectDetails } from "./offset-project-details";
 import { OffsetVarnishDetails } from "./offset-varnish-details";
 
-import { useEffect, useId } from "react";
+import { useEffect, useId, useState } from "react";
+import { AddProjectModal } from "@/app/orders/components/add-project-modal";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { englishOffsetLabel } from "@/lib/offset-labels";
 import { offsetHandoffStatus } from "@/lib/offset-handoff-status";
-import type { Order, ProcessHistoryRecord, StandaloneRequirementKind } from "@/types/order";
+import type { Order, ProcessHistoryRecord, ProjectFormValues, StandaloneRequirementKind } from "@/types/order";
 import { SampleDecisionDetails } from "./sample-decision-details";
 import { ReadyToSubmitDetails } from "./ready-to-submit-details";
 import { FaReportDetails } from "./fa-report-details";
@@ -27,6 +28,7 @@ export type ProjectHistoryModalProps = {
   order: Order;
   onClose: () => void;
   onAttachSampleFile?: (attachment: SampleAttachmentInput, expectedUpdatedAt: string) => string;
+  onEditProject?: (values: ProjectFormValues) => string;
   onEditPreparation?: () => void;
   onToolingDraftSaved?: () => void;
   onPreparationUpdated?: () => void;
@@ -94,8 +96,9 @@ function historyChange(record: ProcessHistoryRecord) {
 }
 
 /** Shared audit detail for records after they move beyond Incoming Design. */
-export function ProjectHistoryModal({ order, onClose, onAttachSampleFile, onEditPreparation, onToolingDraftSaved, onPreparationUpdated, offsetPreparationDetails, requirementKind, materialRequest = false, sampleProgress = false, archiveDetails = false, offsetDetails = false, showOffsetPrepressPreparation = false }: ProjectHistoryModalProps) {
+export function ProjectHistoryModal({ order, onClose, onAttachSampleFile, onEditProject, onEditPreparation, onToolingDraftSaved, onPreparationUpdated, offsetPreparationDetails, requirementKind, materialRequest = false, sampleProgress = false, archiveDetails = false, offsetDetails = false, showOffsetPrepressPreparation = false }: ProjectHistoryModalProps) {
   const titleId = useId();
+  const [isEditingProject, setIsEditingProject] = useState(false);
   const qcDetails = order.stage === "quality-control" && !archiveDetails && !requirementKind && !materialRequest && !sampleProgress && !offsetDetails;
   const faDetails = order.stage === "fa-report" && !archiveDetails && !requirementKind && !materialRequest && !sampleProgress && !offsetDetails;
   const readyDetails = order.stage === "submit-sample" && !archiveDetails && !requirementKind && !materialRequest && !sampleProgress && !offsetDetails;
@@ -115,13 +118,18 @@ export function ProjectHistoryModal({ order, onClose, onAttachSampleFile, onEdit
   const history = [...order.processHistory].reverse();
 
   useEffect(() => {
+    if (isEditingProject) return;
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
 
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [onClose]);
+  }, [isEditingProject, onClose]);
+
+  if (isEditingProject && onEditProject) {
+    return <AddProjectModal order={order} onClose={() => setIsEditingProject(false)} onSubmit={onEditProject} />;
+  }
 
   return (
     <div
@@ -220,7 +228,8 @@ export function ProjectHistoryModal({ order, onClose, onAttachSampleFile, onEdit
         </div>
 
         <footer className="modal-actions history-modal-actions">
-          {onEditPreparation && <Button type="button" icon="pen" onClick={onEditPreparation}>Edit</Button>}
+          {onEditProject ? <Button type="button" icon="pen" onClick={() => setIsEditingProject(true)}>Edit</Button>
+            : onEditPreparation ? <Button type="button" icon="pen" onClick={onEditPreparation}>Edit</Button> : null}
           <Button type="button" variant="secondary" onClick={onClose}>
             Close
           </Button>
