@@ -4,12 +4,13 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import type { OffsetPreparationSaveAction } from "@/types/order";
 
-function OffsetContinueConfirmation({ onCancel, onConfirm, message, title, closeBeforeConfirm, confirmLabel = "Confirm" }: {
+function OffsetContinueConfirmation({ onCancel, onConfirm, message, title, closeBeforeConfirm, dismissOnBackdrop = false, confirmLabel = "Confirm" }: {
   onCancel: () => void;
   onConfirm?: () => string | void;
   message?: string;
   title?: string;
   closeBeforeConfirm?: boolean;
+  dismissOnBackdrop?: boolean;
   confirmLabel?: string;
 }) {
   const titleId = useId();
@@ -34,6 +35,15 @@ function OffsetContinueConfirmation({ onCancel, onConfirm, message, title, close
   };
 
   return <dialog ref={dialog} role="alertdialog" className="modal-dialog offset-continue-dialog" aria-labelledby={titleId} aria-describedby={`${titleId}-message`}
+    onMouseDown={(event) => { if (dismissOnBackdrop) event.stopPropagation(); }}
+    onClick={(event) => {
+      if (!dismissOnBackdrop || event.target !== event.currentTarget) return;
+      const bounds = event.currentTarget.getBoundingClientRect();
+      if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) {
+        event.stopPropagation();
+        dismiss();
+      }
+    }}
     onKeyDown={(event) => { if (event.key === "Escape") event.stopPropagation(); }}
     onCancel={(event) => { event.preventDefault(); dismiss(); }}>
     <header className="modal-header"><h2 id={titleId}>{title ?? (onConfirm ? "Confirm submission" : "Unable to save")}</h2></header>
@@ -60,7 +70,7 @@ export function useOffsetContinueConfirmation(onConfirm: () => void) {
 }
 
 export function OffsetCompletedPreparationDialog({ onClose }: { onClose: () => void }) {
-  return <OffsetContinueConfirmation title="Record Locked" message="This record has already been completed and can no longer be edited." onCancel={onClose} />;
+  return <OffsetContinueConfirmation dismissOnBackdrop title="Record Locked" message="This record has already been completed and can no longer be edited." onCancel={onClose} />;
 }
 
 export function useOffsetPreparationSave({ canEdit, validate, persist, onClose, onSaved }: {

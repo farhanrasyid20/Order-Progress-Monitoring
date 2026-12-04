@@ -15,6 +15,22 @@ function load(relativePath) {
 }
 const { demoUsers } = load("data/users.ts");
 const { authenticateUser, canAccessPath, workflowRoleForUser } = load("lib/auth.ts");
+const { closingNavigationItems, getNavigationItem, isNavigationItemActive } = load("lib/navigation.ts");
+
+test("closing stages have separate sidebar destinations and active states", () => {
+  const stages = [
+    ["QC Check", "/quality-control"],
+    ["FA Report", "/fa-report"],
+    ["Ready to Submit", "/submit-sample"],
+    ["Sample Decision", "/after-sample"],
+  ];
+  assert.deepEqual(closingNavigationItems.slice(0, 4).map(({ label, href }) => [label, href]), stages);
+  for (const [label, href] of stages) {
+    assert.equal(getNavigationItem(href)?.label, label);
+    assert.equal(getNavigationItem(`${href}/details`)?.href, href);
+    assert.deepEqual(closingNavigationItems.filter((item) => isNavigationItemActive(item, href)).map((item) => item.href), [href]);
+  }
+});
 
 test("all five demo accounts authenticate by username and email with password", () => {
   assert.equal(demoUsers.length, 5);

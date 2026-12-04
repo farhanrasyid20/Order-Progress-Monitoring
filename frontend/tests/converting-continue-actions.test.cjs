@@ -126,10 +126,8 @@ test("Tooling Edit and Rubber Edit pass Save & Continue as a draft-mode continua
 
 test("Add Tooling and Add Rubber keep fulfilment fields optional, while Edit requires them", () => {
   const add = sourceFile("app/converting/components/standalone-requirement-modal.tsx");
-  const editSources = [
-    sourceFile("app/converting/components/tooling-edit-modal.tsx"),
-    sourceFile("app/converting/components/rubber-edit-modal.tsx"),
-  ];
+  const toolingEdit = sourceFile("app/converting/components/tooling-edit-modal.tsx");
+  const editSources = [sourceFile("app/converting/components/rubber-edit-modal.tsx")];
   const addFields = ["Received Date", "Supplier / Vendor", "Invoice Number", "Price"];
   const editFields = ["Received Date *", "Supplier / Vendor *", "Invoice Number *", "Price *"];
 
@@ -146,12 +144,14 @@ test("Add Tooling and Add Rubber keep fulfilment fields optional, while Edit req
     assert.match(supplier, /onChange=\{\(event\) => setSupplier\(event\.target\.value\)\}/);
     assert.doesNotMatch(supplier, /\bdisabled\b/);
   }
+  assert.match(toolingEdit, /required=\{status !== "ready"\}/);
+  assert.match(toolingEdit, /disabled=\{status === "ready"\}/);
 });
 
 test("Add Tooling and Rubber share confirmation and validate again before saving", () => {
   const source = sourceFile("app/converting/components/standalone-requirement-modal.tsx");
   const save = sourceFile("app/converting/components/requirement-save.tsx");
-  assert.match(source, /validateConvertingRequirement\(requirement, complete\)/);
+  assert.match(source, /validateConvertingRequirement\(requirement, complete, kind\)/);
   assert.match(save, /validate\(complete\) \|\| persist\(complete\)/);
   assert.match(save, /confirmLabel="Continue"/);
 });

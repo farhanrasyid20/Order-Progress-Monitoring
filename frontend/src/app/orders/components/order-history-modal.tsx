@@ -11,6 +11,7 @@ import { IssueFormModal } from "@/components/issues/issue-form-modal";
 import { isActiveProject } from "@/lib/active-project";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
+import { QcRevisionHistory } from "@/components/workflow/qc-revision-history";
 import { drawingDisplayName, drawingHref } from "@/lib/drawing-link";
 import type { Order, ProcessHistoryRecord, ProjectFormDraft } from "@/types/order";
 import {
@@ -243,6 +244,7 @@ export function OrderHistoryModal({ order, onClose, onCancel, onUpdatePreparatio
           <div className="project-form-section-heading">
             <h3>Activity History</h3>
           </div>
+          <QcRevisionHistory order={order} />
           <div className="table-wrap history-table-wrap">
             <table className="history-table">
               <thead>

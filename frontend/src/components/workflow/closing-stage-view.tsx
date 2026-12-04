@@ -16,6 +16,7 @@ export type ClosingStageViewProps = {
   referencePrefix: string;
   icon: IconName;
   language?: "id" | "en";
+  canEdit: boolean;
 };
 
 /** Shared closing queues used by both Converting and Offset flows. */
@@ -30,10 +31,13 @@ export function ClosingStageView({
   referencePrefix,
   icon,
   language = "id",
+  canEdit,
 }: ClosingStageViewProps) {
   return (
     <WorkflowStageView
       stage={stage}
+      detailEditOnly
+      canEditDetail={canEdit}
       editActionLabel={stage === "quality-control" ? "Complete QC" : "Complete FA Report"}
       title={title}
       copy={copy}

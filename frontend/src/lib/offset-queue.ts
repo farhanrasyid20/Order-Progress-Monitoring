@@ -51,10 +51,11 @@ export function isInOffsetQueue(order: Order, stage: OffsetQueueStage): boolean 
 function hasCompletedPrinting(order: Order) {
   // The Printing action writes a handoff immediately followed by entry into QC.
   let enteredPrinting = false;
+  const lastRevision = order.processHistory.findLastIndex((event) => event.process === "qc_revision" || (event.process === "sample_decision" && event.status === "revision"));
   return order.processHistory.some((event, index, history) => {
     if (knownStageEntries.has(event.process)) enteredPrinting = stageEntryProcesses["offset-press"].includes(event.process);
     const next = history[index + 1];
-    return isOffsetPrintingHandoff(event, enteredPrinting) &&
+    return index > lastRevision && isOffsetPrintingHandoff(event, enteredPrinting) &&
       Boolean(next && qcEntryProcesses.includes(next.process) && Date.parse(next.date) >= Date.parse(event.date));
   });
 }

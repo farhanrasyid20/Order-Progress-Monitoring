@@ -1,7 +1,7 @@
 ﻿"use client";
 
 import { useEffect, useId, useState } from "react";
-import { offsetPreparationStatusOptions, preparationOrderFormStatus } from "@/lib/offset-preparation-status";
+import { toolingFormStatus, toolingStatusOptions } from "@/lib/offset-preparation-status";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { useWorkflowOrders } from "@/components/workflow/workflow-provider";
@@ -85,7 +85,7 @@ export function StandaloneRequirementModal({
   const [requestedBy, setRequestedBy] = useState(initialRequirement?.requestedBy ?? (project?.pic === "-" ? "" : project?.pic ?? ""));
   const [deadline, setDeadline] = useState("");
   const [requirementType, setRequirementType] = useState<string>(initialRequirement?.requirementType ?? requirementTypes[0]);
-  const [status, setStatus] = useState(() => preparationOrderFormStatus(initialRequirement?.status));
+  const [status, setStatus] = useState(() => toolingFormStatus(initialRequirement?.status));
   const [orderDate, setOrderDate] = useState(initialRequirement?.orderDate ?? "");
   const [expectedDate, setExpectedDate] = useState(initialRequirement?.expectedDate ?? "");
   const [arrivalDate, setArrivalDate] = useState(initialRequirement?.arrivalDate ?? "");
@@ -116,11 +116,11 @@ export function StandaloneRequirementModal({
         return `Select an active Order ${kindLabel} project.`;
       }
       if (!usesExistingProject && (!customer.trim() || !product.trim())) return "Customer and Product / Component are required.";
-      if (requiresIncomingDetailDates && (!orderDate || !expectedDate)) {
+      if (requiresIncomingDetailDates && status !== "ready" && (!orderDate || !expectedDate)) {
         return "Order Date and Expected Arrival Date are required for Incoming Design preparation orders.";
       }
       if (complete && selectedProject && !convertingRequirementCanContinue(selectedProject)) return "This order cannot continue while drawing review is pending.";
-      return requirement ? validateConvertingRequirement(requirement, complete) : "Select a valid Status.";
+      return requirement ? validateConvertingRequirement(requirement, complete, kind) : "Select a valid Status.";
     },
     persist: (complete) => {
       if (!requirement) return "Select a valid Status.";
@@ -223,7 +223,8 @@ export function StandaloneRequirementModal({
               <span>Material</span>
               <input value={usesExistingProject ? selectedProject?.material ?? "" : material} readOnly={usesExistingProject} onChange={(event) => setMaterial(event.target.value)} />
             </label>
-            <label className="modal-field">
+            {kind === "tooling" ? <label className="modal-field"><span>Gramatur</span><input value={selectedProject?.mainData.grammage ?? ""} readOnly /></label> : null}
+            {kind !== "tooling" ? <label className="modal-field">
               <span>Priority</span>
               <select
                 value={usesExistingProject ? selectedProject?.priority ?? "Medium" : priority}
@@ -236,7 +237,7 @@ export function StandaloneRequirementModal({
                   </option>
                 ))}
               </select>
-            </label>
+            </label> : null}
             <label className="modal-field">
               <span>Order By / PIC</span>
               <input
@@ -263,10 +264,14 @@ export function StandaloneRequirementModal({
               <select
                 value={status}
                 required
-                onChange={(event) => setStatus(preparationOrderFormStatus(event.target.value))}
+                onChange={(event) => {
+                  const next = toolingFormStatus(event.target.value);
+                  setStatus(next);
+                  if (next === "ready") { setOrderDate(""); setExpectedDate(""); setArrivalDate(""); }
+                }}
               >
                 {!status && <option value="" disabled>Select Status</option>}
-                {offsetPreparationStatusOptions.map((option) => (
+                {toolingStatusOptions.map((option) => (
                   <option key={option.value} value={option.value}>
                     {option.label}
                   </option>
@@ -274,15 +279,16 @@ export function StandaloneRequirementModal({
               </select>
             </label>
             <label className="modal-field">
-              <span>Order Date {requiresIncomingDetailDates ? <b className="project-form-required">*</b> : null}</span>
-              <input type="date" value={orderDate} required={requiresIncomingDetailDates} onChange={(event) => setOrderDate(event.target.value)} />
+              <span>Order Date {requiresIncomingDetailDates && status !== "ready" ? <b className="project-form-required">*</b> : null}</span>
+              <input type="date" value={orderDate} disabled={status === "ready"} required={requiresIncomingDetailDates && status !== "ready"} onChange={(event) => setOrderDate(event.target.value)} />
             </label>
             <label className="modal-field">
-              <span>Expected Arrival Date {requiresIncomingDetailDates ? <b className="project-form-required">*</b> : null}</span>
+              <span>Expected Arrival Date {requiresIncomingDetailDates && status !== "ready" ? <b className="project-form-required">*</b> : null}</span>
               <input
                 type="date"
                 value={expectedDate}
-                required={requiresIncomingDetailDates}
+                disabled={status === "ready"}
+                required={requiresIncomingDetailDates && status !== "ready"}
                 onChange={(event) => setExpectedDate(event.target.value)}
               />
             </label>
@@ -291,6 +297,7 @@ export function StandaloneRequirementModal({
               <input
                 type="date"
                 value={arrivalDate}
+                disabled={status === "ready"}
                 onChange={(event) => setArrivalDate(event.target.value)}
               />
             </label> : null}

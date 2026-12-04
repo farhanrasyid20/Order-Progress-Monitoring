@@ -146,7 +146,7 @@ export const projectFormConfig: readonly ProjectFormSection[] = [
       { key: "iSizeL", source: "mainData", label: "ISizeL", type: "text" },
       { key: "iSizeW", source: "mainData", label: "ISizeW", type: "text" },
       { key: "iSizeH", source: "mainData", label: "ISizeH", type: "text" },
-      { key: "weight", source: "mainData", label: "Weight", type: "text", required: true },
+      { key: "weight", source: "mainData", label: "Weight", type: "text", required: false },
       { key: "fgWeight", source: "mainData", label: "FG Weight", type: "text" },
     ],
   },
@@ -365,6 +365,14 @@ function convertingFormConfig(draft: ProjectFormDraft, boardTypes: readonly Boar
   }
 
   return projectFormConfig.map((section) => {
+    if (section.id === "printing-colour") {
+      const finishing = projectFormConfig.find((item) => item.id === "production-finishing")!
+        .fields.find((field) => field.key === "finishing")!;
+      return { ...section, fields: [...section.fields, finishing] };
+    }
+    if (section.id === "production-finishing") {
+      return { ...section, fields: section.fields.filter((field) => field.key !== "finishing") };
+    }
     if (section.id === "project-information") {
       return {
         ...section,
@@ -414,11 +422,7 @@ export function getProjectFormConfig(draft: ProjectFormDraft, boardTypes: readon
       offsetSelect("printingSide", "Printing Side", ["1 side", "2 side"]),
       offsetSelect("printingMachine", "Machine", ["CD102", "SM102", "Sumitomo", "GTO54", "SC900", "SG1115"]),
     ] },
-    // Keep Offset structurally identical to Converting here. Weight is the
-    // one intentional exception: Offset projects may be saved before it is
-    // known, so it must remain optional even though Converting requires it.
-    { id: "dimensions", title: "Dimensions", fields: section("dimensions").fields
-      .map(field => field.key === "weight" ? { ...field, required: false } : field) },
+    section("dimensions"),
     { ...section("printing-colour"), fields: [
       ...section("printing-colour").fields.map((field, index) => ({
         ...field,

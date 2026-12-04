@@ -12,7 +12,7 @@ import type { Order } from "@/types/order";
 
 /** Read-only archive of projects closed from the workflow. */
 export function HistoryArchiveView() {
-  const { orders } = useWorkflowOrders();
+  const { orders, currentUserRole, addArchivedSampleAttachment } = useWorkflowOrders();
   const [query, setQuery] = useState("");
   const [pic, setPic] = useState("");
   const [status, setStatus] = useState("");
@@ -84,7 +84,9 @@ export function HistoryArchiveView() {
         />
       </OrderCard>
       {historyOrder ? (
-        <ProjectHistoryModal order={historyOrder} archiveDetails onClose={() => setHistoryOrder(null)} />
+        <ProjectHistoryModal order={orders.find((order) => order.id === historyOrder.id) ?? historyOrder} archiveDetails onClose={() => setHistoryOrder(null)}
+          onAttachSampleFile={(["design", "superadmin"].includes(currentUserRole) && historyOrder.processHistory.some((item) => item.process === "sample_decision"))
+            ? (attachment, expectedUpdatedAt) => addArchivedSampleAttachment(historyOrder.id, attachment, expectedUpdatedAt) : undefined} />
       ) : null}
     </>
   );

@@ -153,7 +153,7 @@ export function IncomingPreparationDetails({ order, onCancel, onUpdatePreparatio
   const hasIncompleteRow = draft.preparationOrders.some((kind) => !kind);
   const missingRequirementDetails = selectedKinds.filter((kind) => {
     const requirement = requirementFor(kind);
-    return !requirement?.orderDate || !requirement.expectedDate;
+    return requirement?.status !== "ready" && (!requirement?.orderDate || !requirement.expectedDate);
   });
   const canAddPreparationOrder = draft.route === "by_production" && draft.preparationOrders.length < preparationOrderOptions.length && !hasIncompleteRow;
   const isActiveOffset = isOffset && isActiveProject(order) && order.workflow.currentStatus !== "completed";

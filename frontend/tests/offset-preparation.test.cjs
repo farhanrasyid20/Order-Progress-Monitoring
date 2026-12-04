@@ -60,6 +60,55 @@ function memoryStorage() {
   };
 }
 
+test("closing queues edit from details only for an authorized active project", () => {
+  const h = providerHarness();
+  const original = h.api().orders[0];
+  let orders = [];
+  const states = [];
+  let cursor = 0;
+  const mocks = new Map([
+    ["@/components/workflow/workflow-provider", { useWorkflowOrders: () => ({ orders }) }],
+    ["react", {
+      ...require("react"), useMemo: (factory) => factory(), useCallback: (callback) => callback, useEffect: () => {},
+      useState(initial) {
+        const index = cursor++;
+        if (!(index in states)) states[index] = typeof initial === "function" ? initial() : initial;
+        return [states[index], (value) => { states[index] = typeof value === "function" ? value(states[index]) : value; }];
+      },
+    }],
+  ]);
+  const { WorkflowStageView } = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/components/workflow/workflow-stage-view.tsx"), mocks);
+  function find(node, component) {
+    if (!node) return undefined;
+    if (Array.isArray(node)) return node.map((child) => find(child, component)).find(Boolean);
+    return node.type?.name === component ? node.props : find(node.props?.children, component);
+  }
+  for (const stage of ["quality-control", "fa-report", "submit-sample", "sample-completed"]) {
+    states.length = 0;
+    const order = { ...original, stage, workflow: { ...original.workflow, currentStatus: "waiting" } };
+    orders = [order];
+    const editCalls = [];
+    const render = (canEditDetail = true) => {
+      cursor = 0;
+      return WorkflowStageView({ stage, detailEditOnly: true, canEditDetail, renderEditModal: (props) => { editCalls.push(props); return null; } });
+    };
+    const table = find(render(), "OrderTable");
+    assert.equal(table.onEditOrder, undefined, stage);
+    table.onViewOrder(order);
+    assert.equal(find(render(false), "ProjectHistoryModal").onEditPreparation, undefined, stage);
+    assert.equal(typeof find(render(), "ProjectHistoryModal").onEditPreparation, "function", stage);
+    orders = [{ ...order, workflow: { ...order.workflow, currentStatus: "cancelled" } }];
+    assert.equal(find(render(), "ProjectHistoryModal").onEditPreparation, undefined, stage);
+    orders = [{ ...order, stage: "completed" }];
+    assert.equal(find(render(), "ProjectHistoryModal").onEditPreparation, undefined, stage);
+    orders = [order];
+    find(render(), "ProjectHistoryModal").onEditPreparation();
+    const edited = render();
+    assert.equal(find(edited, "ProjectHistoryModal"), undefined, stage);
+    assert.equal(editCalls.at(-1).order, order, stage);
+  }
+});
+
 const providerModuleSources = new Map();
 
 function providerHarness(storage = memoryStorage()) {
@@ -133,7 +182,8 @@ function providerHarness(storage = memoryStorage()) {
     effects = [];
     const value = WorkflowOrdersProvider({ children: null, currentUserName: "Offset User" }).props.value;
     if (commitEffects) effects.forEach((effect) => effect());
-    return value;
+    const completePrinting = value.completeOffsetPrinting;
+    return { ...value, completeOffsetPrintingRaw: completePrinting, completeOffsetPrinting: (id, notes, updatedAt) => completePrinting(id, notes, updatedAt, { printing: "Done", glue: "Done", finishing: "Done", diecut: "Done" }) };
   };
   const original = structuredClone(api(false).orders[0]);
   states[0] = [{
@@ -163,6 +213,33 @@ function saveStep(h, step, values, action = "draft", snapshot) {
   const save = { prepress: api.saveOffsetPrepress, material: api.saveOffsetMaterial, tooling: api.saveOffsetTooling };
   return save[step](order.id, values, action, snapshot ?? readiness.offsetPreparationSnapshot(order, step));
 }
+
+test("sample file appears within decision details when uploaded and stays above when missing", () => {
+  const React = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const { ProjectHistoryModal } = loadTypeScript(path.resolve(__dirname, "../src/components/workflow/project-history-modal.tsx"));
+  const original = providerHarness().api().orders[0];
+  const sampleAttachment = { name: "proof.pdf", base64: "SGVsbG8=", size: 5, mimeType: "application/pdf", uploadedBy: "Design", uploadedAt: "2026-11-30T00:00:00Z" };
+  for (const preparationType of ["converting", "offset"]) {
+    for (const archived of [false, true]) {
+      const order = { ...original, stage: archived ? "completed" : "sample-completed", sampleAttachment,
+        workflow: { ...original.workflow, preparationType }, processHistory: [{ process: "sample_decision", status: "approve", date: "2026-11-30T00:00:00Z", user: "Design", remark: "" }] };
+      const render = (project) => renderToStaticMarkup(React.createElement(ProjectHistoryModal, {
+        order: project, archiveDetails: archived, onClose: () => {}, onAttachSampleFile: () => "",
+      }));
+      const uploaded = render(order);
+      const decisionStart = uploaded.indexOf('aria-label="Sample Decision - Latest Input"');
+      const decisionEnd = uploaded.indexOf("</section>", decisionStart);
+      assert.ok(decisionStart >= 0);
+      assert.match(uploaded.slice(decisionStart, decisionEnd), /Sample Decision File/);
+      assert.match(uploaded.slice(decisionStart, decisionEnd), /proof\.pdf/);
+      assert.doesNotMatch(uploaded, /aria-label="Sample decision file"/);
+      const missing = render({ ...order, sampleAttachment: undefined });
+      assert.ok(missing.indexOf('aria-label="Sample decision file"') < missing.indexOf('aria-label="Sample Decision - Latest Input"'));
+      assert.match(missing, archived ? /Upload File/ : /No sample file has been uploaded/);
+    }
+  }
+});
 
 test("Offset preparation helper retains project identity, one tooling draft, and deduplicates submitted branches", () => {
   const preparation = loadTypeScript(path.resolve(__dirname, "../src/lib/offset-preparation.ts"));
@@ -731,6 +808,125 @@ function saveReadyStep(h, step, action = "continue") {
   return api.saveOffsetVarnish(order.id, readySteps.varnish, action, offsetVarnishSnapshot(order));
 }
 
+test("Offset Ready Tooling needs no purchase dates or receipt, persists, and still requires Continue", () => {
+  const h = providerHarness();
+  const ready = { ...readyTooling, status: "ready", priority: "", orderDate: "", expectedDate: "", receivedDate: "", supplier: "", invoiceNumber: "", price: "" };
+  assert.equal(readiness.validateOffsetToolingValues(ready, "add"), "");
+  assert.equal(readiness.validateOffsetToolingValues(ready, "continue"), "");
+  assert.match(readiness.validateOffsetToolingValues({ ...ready, orderDate: "2026-11-20" }, "continue"), /Dates must be empty/);
+  assert.equal(submitPlan(h, ["tooling"], ready), "");
+  assert.equal(saveStep(h, "tooling", ready, "draft"), "");
+  assert.equal(readiness.evaluateOffsetReadiness(h.api().orders[0]).branches.tooling, "not-continued");
+  assert.equal(saveStep(h, "tooling", ready, "continue"), "");
+  const reloaded = providerHarness(h.storage).api().orders[0];
+  assert.equal(readiness.activeOffsetTooling(reloaded).status, "ready");
+  assert.equal(readiness.activeOffsetTooling(reloaded).orderDate, "");
+  assert.equal(readiness.evaluateOffsetReadiness(reloaded).branches.tooling, "ready");
+  assert.equal(isOffsetQueueCompleted(reloaded, "offset-plate"), true);
+});
+
+test("switching existing Offset Tooling to Ready clears its saved dates on continuation", () => {
+  const h = providerHarness();
+  assert.equal(submitPlan(h, ["tooling"], { ...readyTooling, status: "ordered" }), "");
+  const ready = { ...readyTooling, status: "ready", orderDate: "", expectedDate: "", receivedDate: "", supplier: "", invoiceNumber: "", price: "" };
+  assert.equal(saveStep(h, "tooling", ready, "continue"), "");
+  const order = providerHarness(h.storage).api().orders[0];
+  const record = readiness.activeOffsetTooling(order);
+  assert.deepEqual([record.orderDate, record.expectedDate, record.receivedDate], ["", "", ""]);
+  assert.equal(readiness.evaluateOffsetReadiness(order).branches.tooling, "ready");
+});
+
+test("Add Tooling shows Incoming Design Gramatur, hides Priority, and disables dates for Ready", () => {
+  const React = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const h = providerHarness();
+  const order = { ...h.api().orders[0], mainData: { ...h.api().orders[0].mainData, grammage: "230 gsm" } };
+  const mocks = new Map([["@/components/workflow/workflow-provider", { useWorkflowOrders: () => h.api() }]]);
+  const { OffsetToolingDraftModal } = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/app/offset/components/offset-tooling-management-modals.tsx"), mocks);
+  const normal = renderToStaticMarkup(React.createElement(OffsetToolingDraftModal, { order, mode: "add", onSaveDraft: () => "", onClose() {} }));
+  assert.match(normal, /<span>Gramatur<\/span><input[^>]*readOnly[^>]*value="230 gsm"/);
+  assert.doesNotMatch(normal, /<span>Priority<\/span>/);
+  const ready = { ...readyTooling, status: "ready", orderDate: "", expectedDate: "", receivedDate: "", priority: "", supplier: "", invoiceNumber: "", price: "" };
+  const readyHtml = renderToStaticMarkup(React.createElement(OffsetToolingDraftModal, { order, mode: "edit", draftValues: ready, onSaveDraft: () => "", onClose() {} }));
+  const inputs = [...readyHtml.matchAll(/<label class="modal-field"><span>(Order Date|Expected Date|Received Date)[^<]*<\/span><input([^>]*)/g)];
+  assert.equal(inputs.length, 3);
+  for (const input of inputs) assert.match(input[2], /disabled/);
+});
+
+test("QC revisions reopen each selected Offset step and return through Printing to QC", () => {
+  for (const [target, step] of [["offset-prepress", "prepress"], ["offset-material-request", "material"], ["offset-plate", "tooling"], ["offset-varnish", "varnish"], ["offset-press", "printing"]]) {
+    const h = providerHarness();
+    assert.equal(submitPlan(h, ["tooling", "varnish"], readyTooling), "");
+    for (const name of ["prepress", "material", "tooling", "varnish"]) assert.equal(saveReadyStep(h, name), "");
+    let order = h.api().orders[0];
+    assert.equal(h.api().completeOffsetPrinting(order.id, "Before revision", order.updatedAt), "");
+    order = h.api().orders[0];
+    assert.equal(h.api().returnQcRevision(order.id, target, "Please correct", order.updatedAt), "", target);
+    order = h.api().orders[0];
+    assert.equal(order.stage, target);
+    assert.ok(order.qcRevisions[0].previousData);
+    assert.equal(isOffsetQueueCompleted(order, "offset-press"), false);
+    if (step === "varnish") assert.equal(h.api().saveOffsetVarnish(order.id, { ...readySteps.varnish, remark: "Corrected" }, "continue", offsetVarnishSnapshot(order)), "", target);
+    else if (step !== "printing") assert.equal(saveStep(h, step, { ...readySteps[step], remark: "Corrected" }, "continue"), "", target);
+    order = h.api().orders[0];
+    assert.equal(order.stage, "offset-press", target);
+    assert.equal(h.api().completeOffsetPrinting(order.id, "After revision", order.updatedAt), "", target);
+    order = h.api().orders[0];
+    assert.equal(order.stage, "quality-control", target);
+    assert.equal(order.qcRevisions[0].notes, "Please correct");
+  }
+});
+
+test("QC can reopen multiple Offset branches and keeps Printing blocked until all are continued", () => {
+  let h = providerHarness();
+  assert.equal(submitPlan(h, ["tooling", "varnish"], readyTooling), "");
+  for (const step of ["prepress", "material", "tooling", "varnish"]) assert.equal(saveReadyStep(h, step), "");
+  let order = h.api().orders[0];
+  assert.equal(h.api().completeOffsetPrinting(order.id, "Before", order.updatedAt), "");
+  order = h.api().orders[0];
+  assert.equal(h.api().returnQcRevision(order.id, ["offset-plate", "offset-varnish", "offset-press"], "Fix both", order.updatedAt), "");
+  order = h.api().orders[0];
+  assert.deepEqual(order.qcRevisions.map((item) => item.label), ["Tooling / Plate", "Block / Spot Varnish", "Press / Printing"]);
+  assert.equal(readiness.evaluateOffsetReadiness(order).ready, false);
+  assert.equal(saveReadyStep(h, "varnish"), "");
+  assert.notEqual(h.api().orders[0].stage, "offset-press");
+  h = providerHarness(h.storage);
+  assert.deepEqual(h.api().orders[0].qcRevisionTargets, ["offset-plate", "offset-varnish", "offset-press"]);
+  assert.equal(readiness.evaluateOffsetReadiness(h.api().orders[0]).ready, false);
+  assert.equal(saveReadyStep(h, "tooling"), "");
+  order = h.api().orders[0];
+  assert.equal(order.stage, "offset-press");
+  assert.equal(h.api().completeOffsetPrinting(order.id, "After", order.updatedAt), "");
+  assert.equal(h.api().orders[0].stage, "quality-control");
+  assert.equal(h.api().orders[0].qcRevisions.length, 3);
+});
+
+test("Sample Decision revisions reopen Offset branches and pass Printing again before QC", () => {
+  const h = providerHarness();
+  assert.equal(submitPlan(h, ["tooling", "varnish"], readyTooling), "");
+  for (const step of ["prepress", "material", "tooling", "varnish"]) assert.equal(saveReadyStep(h, step), "");
+  let order = h.api().orders[0];
+  assert.equal(h.api().completeOffsetPrinting(order.id, "Before", order.updatedAt), "");
+  h.api().advanceOrder(order.id);
+  h.api().advanceOrder(order.id);
+  h.api().submitSample(order.id, "2026-11-30");
+  order = h.api().orders[0];
+  assert.equal(order.stage, "sample-completed");
+  assert.equal(h.api().returnSampleRevision(order.id, ["offset-plate", "offset-varnish"], "Fix both", order.updatedAt), "");
+  order = h.api().orders[0];
+  assert.equal(order.stage, "offset-plate");
+  assert.equal(isOffsetQueueCompleted(order, "offset-press"), false);
+  assert.equal(saveReadyStep(h, "tooling"), "");
+  assert.notEqual(h.api().orders[0].stage, "offset-press");
+  assert.equal(saveReadyStep(h, "varnish"), "");
+  order = h.api().orders[0];
+  assert.equal(order.stage, "offset-press");
+  assert.equal(h.api().completeOffsetPrinting(order.id, "After", order.updatedAt), "");
+  order = h.api().orders[0];
+  assert.equal(order.stage, "quality-control");
+  assert.equal(order.qcRevisions[0].source, "sample-decision");
+});
+
 test("Offset queues retain the same project and per-menu completions across Printing, QC, completion, and reload", () => {
   const h = providerHarness();
   const order = () => h.api().orders[0];
@@ -966,9 +1162,92 @@ test("Offset status filters exclude cancelled projects from Completed and retain
       assert.equal(typeof details.onEditPreparation, "function");
       assert.doesNotMatch(renderToStaticMarkup(React.createElement(OrderTable, { ...table, orders: [draft] })), /offset-preparation-status-complete/);
     }
-    else assert.match(html, /<button[^>]+aria-label="Edit 2611001"[^>]+disabled/);
+    else assert.match(html, /<button[^>]+aria-label="Edit 2611001"(?![^>]*disabled)[^>]*>/);
     assert.match(html, /<button[^>]+aria-label="View details and history for 2611001"(?![^>]*disabled)[^>]*>/);
   }
+});
+
+test("Varnish and Printing Edit open the correct editor and unavailable records explain the lock", () => {
+  const h = providerHarness();
+  assert.equal(submitPlan(h, ["varnish"]), "");
+  const varnish = h.api().orders[0];
+  const react = { ...require("react"), useState: (initial) => [typeof initial === "function" ? initial() : initial, () => {}] };
+  const mocks = new Map([["react", react]]);
+  const { OffsetStageView } = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/app/offset/components/offset-stage-view.tsx"), mocks);
+  const view = (stage, order) => {
+    const root = OffsetStageView({ stage, title: "Printing", nextLabel: "QC" });
+    const shell = Array.isArray(root.props.children) ? root.props.children[0] : root.props.children;
+    return shell.props.renderEditModal({ order, onClose() {} });
+  };
+  assert.equal(view("offset-varnish", varnish).type.name, "OffsetVarnishModal");
+  assert.equal(saveReadyStep(h, "varnish"), "");
+  assert.equal(view("offset-varnish", h.api().orders[0]).type.name, "OffsetCompletedPreparationDialog");
+  for (const step of ["prepress", "material"]) assert.equal(saveReadyStep(h, step), "");
+  const printing = h.api().orders[0];
+  assert.equal(view("offset-press", printing).type.name, "OffsetStageModal");
+  assert.equal(h.api().completeOffsetPrinting(printing.id, "", printing.updatedAt), "");
+  assert.equal(view("offset-press", h.api().orders[0]).type.name, "OffsetPreparationLockedDialog");
+});
+
+test("Intern tooling combines project queues and filters by PIC, process and saved status", () => {
+  const h = providerHarness();
+  assert.equal(submitPlan(h, ["tooling"], readyTooling), "");
+  const offset = { ...h.api().orders[0], pic: "Offset PIC" };
+  const converting = { ...structuredClone(offset), id: "converting-tooling", no: "CON-001", pic: "Design PIC", stage: "tooling-progress",
+    toolingOrders: [{ sequence: 1, requirementType: "Tooling", requestedBy: "Converting PIC", status: "ordered", orderDate: null, expectedDate: null, arrivalDate: null, supplier: "", invoiceNumber: "", price: "", remark: "" }],
+    workflow: { ...offset.workflow, preparationType: "converting", convertingRoute: "by_production", preparationOrders: ["tooling"], toolingForwarded: false, toolingReady: false, currentStatus: "in_progress" },
+  };
+  const unrelated = { ...converting, id: "no-tooling", toolingOrders: [], stage: "order", workflow: { ...converting.workflow, preparationOrders: [] } };
+  const combined = loadTypeScript(path.resolve(__dirname, "../src/lib/intern-tooling.ts"));
+  const exported = combined.internToolingExport([offset, converting, unrelated]);
+  assert.deepEqual(exported.rows.map((row) => row.values["Process Type"]), ["Converting", "Offset"]);
+  assert.equal(exported.rows.find((row) => row.values["Process Type"] === "Offset").values["Sample Number"], offset.no);
+  const counts = loadTypeScript(path.resolve(__dirname, "../src/lib/sidebar-project-counts.ts"));
+  const designerCounts = counts.sidebarProjectCounts([offset, converting, unrelated], false);
+  const internCounts = counts.sidebarProjectCounts([offset, converting, unrelated], true);
+  assert.equal(designerCounts["/converting/tooling-progress"], 1);
+  assert.equal(designerCounts["/offset/plate"], 1);
+  assert.equal(internCounts["/converting/tooling-progress"], 2);
+  assert.equal(internCounts["/orders"], 3);
+  const closed = { ...unrelated, id: "closed", stage: "completed", workflow: { ...unrelated.workflow, currentStatus: "completed" } };
+  assert.equal(counts.sidebarProjectCounts([offset, converting, unrelated, closed], true)["/orders"], 3);
+  const changed = { ...converting, stage: "quality-control" };
+  assert.equal(counts.sidebarProjectCounts([changed], true)["/quality-control"], 1);
+  assert.equal(counts.sidebarProjectCounts([{ ...changed, stage: "fa-report" }], true)["/quality-control"], 0);
+  const queue = combined.internToolingQueue([offset, converting, unrelated]);
+  assert.deepEqual(queue.map((order) => order.id), [offset.id, converting.id]);
+  assert.deepEqual(combined.filterInternTooling(queue, "", "", "offset", "").map((order) => order.id), [offset.id]);
+  assert.deepEqual(combined.filterInternTooling(queue, "", "Converting PIC", "converting", "ordered").map((order) => order.id), [converting.id]);
+  assert.deepEqual(combined.filterInternTooling(queue, "CON-001", "", "", "").map((order) => order.id), [converting.id]);
+  const React = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const { OrderTable } = loadTypeScript(path.resolve(__dirname, "../src/components/workflow/order-table.tsx"));
+  const html = renderToStaticMarkup(React.createElement(OrderTable, { orders: queue, queueLayout: true, combinedTooling: true, statusPresentation: "combined-tooling", personForOrder: combined.internToolingPic, onEditOrder() {}, onViewOrder() {} }));
+  assert.match(html, /Process Type/);
+  assert.ok(html.includes(">Converting</td>"));
+  assert.ok(html.includes(">Offset</td>"));
+  assert.match(html, /Converting PIC/);
+  assert.match(html, /Offset PIC/);
+});
+
+test("Intern sidebar shows direct workspace links without process groups", () => {
+  const React = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const mocks = new Map([
+    ["next/navigation", { usePathname: () => "/converting/tooling-progress" }],
+    ["next/link", { __esModule: true, default: ({ href, children, ...props }) => React.createElement("a", { href, ...props }, children) }],
+    ["@/components/auth/auth-provider", { useAuth: () => ({ user: { role: "Intern" } }) }],
+    ["@/components/workflow/workflow-provider", { useWorkflowOrders: () => ({ orders: [] }) }],
+  ]);
+  const { Sidebar } = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/components/layout/sidebar.tsx"), mocks);
+  const html = renderToStaticMarkup(React.createElement(Sidebar, { open: false, visible: true, onClose() {} }));
+  for (const label of ["Dashboard", "Order Tooling", "Order Rubber", "History &amp; Archive"]) assert.ok(html.includes(label), label);
+  assert.match(html, /aria-label="0 projects"/);
+  const dashboard = html.match(/<a[^>]+href="\/dashboard"[\s\S]*?<\/a>/)?.[0] ?? "";
+  const archive = html.match(/<a[^>]+href="\/history-archive"[\s\S]*?<\/a>/)?.[0] ?? "";
+  assert.doesNotMatch(dashboard + archive, /aria-label="0 projects"/);
+  assert.doesNotMatch(html, /nav-flow|>Converting<|>Offset</);
+  assert.ok(!html.includes("Tooling / Plate"));
 });
 
 test("Offset Continue confirmation defers saves, and Cancel keeps all five editors open", () => {
@@ -1012,6 +1291,13 @@ test("Offset Continue confirmation defers saves, and Cancel keeps all five edito
     const submit = () => find(render(), (node) => node.type === "form").props.onSubmit({
       preventDefault() {}, nativeEvent: { submitter: { getAttribute: () => "continue" } },
     });
+    if (name === "OffsetStageModal") {
+      const walk = (node) => !node ? [] : Array.isArray(node) ? node.flatMap(walk) : [node, ...walk(node.props?.children)];
+      for (let index = 0; index < 4; index++) {
+        const selects = walk(render()).filter((node) => node.type === "select");
+        selects[index].props.onChange({ target: { value: "Done" } });
+      }
+    }
     const tooling = name === "OffsetToolingEditModal";
     const confirmation = () => find(render(), (node) => node.type?.name === (tooling ? "ToolingContinueDialog" : "OffsetContinueConfirmation"));
     const dialog = () => { const element = confirmation(); return element.type(element.props); };
@@ -1071,6 +1357,34 @@ test("Prepress remains locked after reload while Update Preparation is still ava
   assert.deepEqual(reloaded.api().orders[0].offsetPreparationProgress.prepress, order.offsetPreparationProgress.prepress);
   assert.equal(saveReadyStep(reloaded, "material"), "");
   assert.equal(reloaded.api().orders[0].stage, "offset-press");
+});
+
+test("Printing statuses start Waiting, persist drafts, and gate QC until all are Done", () => {
+  const h = providerHarness();
+  assert.equal(submitPlan(h, []), "");
+  for (const step of ["prepress", "material"]) assert.equal(saveReadyStep(h, step), "");
+  let order = h.api().orders[0];
+  const waiting = { printing: "Waiting", glue: "Waiting", finishing: "Waiting", diecut: "Waiting" };
+  assert.deepEqual(order.offsetPrinting.statuses, waiting);
+  for (const key of Object.keys(waiting)) {
+    const incomplete = { printing: "Done", glue: "Done", finishing: "Done", diecut: "Done", [key]: "Waiting" };
+    assert.match(h.api().completeOffsetPrintingRaw(order.id, "", order.updatedAt, incomplete), /must all be Done/);
+    assert.equal(h.api().orders[0].stage, "offset-press");
+  }
+  const draft = { ...waiting, printing: "Done", glue: "Done" };
+  assert.equal(h.api().saveOffsetPrinting(order.id, "Working", order.updatedAt, draft), "");
+  order = providerHarness(h.storage).api().orders[0];
+  assert.deepEqual(order.offsetPrinting.statuses, draft);
+  assert.equal(order.offsetPrinting.notes, "Working");
+  const done = { printing: "Done", glue: "Done", finishing: "Done", diecut: "Done" };
+  assert.equal(h.api().completeOffsetPrintingRaw(order.id, "Finished", order.updatedAt, done), "");
+  order = h.api().orders[0];
+  assert.equal(order.stage, "quality-control");
+  assert.deepEqual(order.offsetPrinting.statuses, done);
+  assert.equal(h.api().returnQcRevision(order.id, ["offset-press"], "Revise", order.updatedAt), "");
+  order = h.api().orders[0];
+  assert.deepEqual(order.qcRevisions.at(-1).previousData.statuses, done);
+  assert.deepEqual(order.offsetPrinting.statuses, waiting);
 });
 
 test("Printing handoff is atomic and rejects stale, generic, and repeated submissions", () => {
@@ -1275,7 +1589,7 @@ test("New Tooling completion requires all editable fields and preserves saved sp
   assert.equal(submitPlan(h, ["tooling"], partial), "");
   assert.equal(saveStep(h, "tooling", partial), "");
   const before = h.api().orders[0];
-  for (const field of ["mcNo", "grammage", "priority", "machine", "receivedDate", "supplier", "invoiceNumber", "price"]) {
+  for (const field of ["mcNo", "grammage", "machine", "receivedDate", "supplier", "invoiceNumber", "price"]) {
     assert.notEqual(saveStep(h, "tooling", { ...readyTooling, [field]: "" }, "continue"), "", field);
   }
   assert.match(saveStep(h, "tooling", { ...readyTooling, status: "ordered" }, "continue"), /Received/);
@@ -1609,7 +1923,7 @@ test("Offset dropdowns and queue filters expose the three business statuses", ()
     const html = renderToStaticMarkup(React.createElement(Modal, { order, onClose() {} }));
     const status = html.match(/<select[^>]*><option value="ordered" selected="">Ordered<\/option>.*?<\/select>/)?.[0];
     assert.ok(status);
-    assert.deepEqual(Array.from(status.matchAll(/<option[^>]*>([^<]+)<\/option>/g), (option) => option[1]), labels);
+    assert.deepEqual(Array.from(status.matchAll(/<option[^>]*>([^<]+)<\/option>/g), (option) => option[1]), Modal === OffsetVarnishModal ? labels : [...labels, "Ready"]);
   }
 
   const { OffsetStageView } = load("app/offset/components/offset-stage-view.tsx");
@@ -1627,7 +1941,7 @@ test("Offset dropdowns and queue filters expose the three business statuses", ()
   const plateQueue = renderToStaticMarkup(React.createElement(OffsetStageView, { stage: "offset-plate" }));
   const plateFilter = plateQueue.match(/<section[^>]*aria-label="Tooling Status filter"[^>]*>.*?<\/section>/)?.[0];
   assert.ok(plateFilter);
-  assert.deepEqual(Array.from(plateFilter.matchAll(/<span>([^<]+)<\/span>/g), (option) => option[1]), ["All", ...labels, "Completed"]);
+  assert.deepEqual(Array.from(plateFilter.matchAll(/<span>([^<]+)<\/span>/g), (option) => option[1]), ["All", ...labels, "Ready", "Completed"]);
   assert.match(plateQueue, /<strong>Ordered<\/strong>/);
 
   const { ProjectHistoryModal } = load("components/workflow/project-history-modal.tsx");
@@ -2003,7 +2317,7 @@ test("Offset Tooling queue projects submitted Tooling independently of Material 
   const addModalSource = fs.readFileSync(path.resolve(__dirname, "../src/app/offset/components/offset-tooling-management-modals.tsx"), "utf8");
   const providerSource = fs.readFileSync(path.resolve(__dirname, "../src/components/workflow/workflow-provider.tsx"), "utf8");
   assert.match(stageViewSource, /stage === "offset-plate"/);
-  assert.match(stageViewSource, /isInOffsetQueue\(order, offsetQueueStage\)/);
+  assert.match(stageViewSource, /workflowQueueOrders\(orders, stage\)/);
   assert.match(stageViewSource, /stage === "offset-varnish"/);
   assert.match(stageViewSource, /showOffsetPrepressPreparation=\{stage === "offset-prepress"\}/);
   assert.match(stageViewSource, /statusPresentation=\{statusPresentation\}/);

@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { useAuth } from "@/components/auth/auth-provider";
+import { InternToolingView } from "./intern-tooling-view";
 import { StandaloneRequirementModal } from "./standalone-requirement-modal";
 import { ToolingEditModal } from "./tooling-edit-modal";
 import { Button } from "@/components/ui/button";
@@ -9,8 +11,11 @@ import { buildToolingExportReport } from "@/lib/date-range-export";
 
 /** Queue for approved projects and standalone tooling orders. */
 export function ToolingProgressView() {
+  const { user } = useAuth();
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [toast, setToast] = useState("");
+
+  if (user?.role === "Intern") return <InternToolingView />;
 
   return (
     <>

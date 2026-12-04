@@ -29,6 +29,7 @@ const requirementStatusLabels: Record<RequirementStatus, string> = {
   needed: "Needed",
   ordered: "Ordered",
   received: "Received",
+  ready: "Ready",
   available: "Available / Existing",
   on_hold: "On Hold",
   cancelled: "Cancelled",

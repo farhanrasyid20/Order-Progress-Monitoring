@@ -8,7 +8,7 @@ import type {
   StandaloneRequirementKind,
   WorkflowStage,
 } from "@/types/order";
-import { isOffsetPreparationStatus, normalizePreparationOrderStatus, offsetPreparationStatusLabel } from "./offset-preparation-status";
+import { isToolingStatus, normalizePreparationOrderStatus, offsetPreparationStatusLabel } from "./offset-preparation-status";
 import { normalizeOffsetToolingPrice } from "./offset-readiness";
 
 const preApprovalStages = new Set([
@@ -37,6 +37,7 @@ const requirementStatusTones: Record<RequirementStatus, OrderStatusTone> = {
   needed: "warning",
   ordered: "info",
   received: "success",
+  ready: "info",
   available: "success",
   on_hold: "warning",
   repair: "warning",
@@ -131,7 +132,7 @@ export function hasConvertingRequirementCompletion(order: Order, kind: Standalon
       (order.requirementBranch && order.requirementBranch !== kind)) return false;
   const records = kind === "tooling" ? order.toolingOrders : order.rubberOrders;
   const latest = records.at(-1);
-  if (!latest || (latest.status !== "received" && latest.status !== "available")) return false;
+  if (!latest || (latest.status !== "received" && latest.status !== "available" && latest.status !== "ready")) return false;
   if (latest.continued !== undefined) return latest.continued;
   const latestActivity = order.processHistory.findLast((event) =>
     event.process === `${kind}_requirement` && (!event.source || event.source === kind));
@@ -188,9 +189,13 @@ export function convertingRequirementSnapshot(order: Order, kind: StandaloneRequ
   return JSON.stringify((kind === "tooling" ? order.toolingOrders : order.rubberOrders).at(-1) ?? null);
 }
 
-export function validateConvertingRequirement(values: RequirementUpdateValues, complete: boolean) {
-  if (!isOffsetPreparationStatus(values.status)) return "Select a valid Status.";
+export function validateConvertingRequirement(values: RequirementUpdateValues, complete: boolean, kind: StandaloneRequirementKind = "rubber") {
+  if (!isToolingStatus(values.status)) return "Select a valid Status.";
   if (!values.requirementType.trim() || !values.requestedBy.trim()) return "Requirement Type and Order By / PIC are required.";
+  if (values.status === "ready") {
+    if (values.orderDate || values.expectedDate || values.arrivalDate) return `Dates must be empty when ${kind === "tooling" ? "Tooling" : "Rubber"} is Ready.`;
+    return normalizeOffsetToolingPrice(values.price) === null ? "Enter a valid Price." : "";
+  }
   for (const date of [values.orderDate, values.expectedDate, values.arrivalDate]) {
     if (!date) continue;
     const parsed = new Date(date + "T00:00:00Z");

@@ -128,6 +128,7 @@ export type RequirementStatus =
   | "needed"
   | "ordered"
   | "received"
+  | "ready"
   | "available"
   | "on_hold"
   | "cancelled"
@@ -322,6 +323,7 @@ export type OffsetPreparationBranchRecord = {
 
 /** Monitoring state for the submitted Offset Varnish branch only. */
 export type OffsetPreparationStatus = "ordered" | "received" | "cancelled";
+export type ToolingPreparationStatus = OffsetPreparationStatus | "ready";
 export type OffsetVarnishStatus = OffsetPreparationStatus | "not_ordered" | "Waiting" | "In Progress" | "Ready" | "Revision Required";
 export type OffsetVarnishValues = {
   status: OffsetPreparationStatus | "";
@@ -341,7 +343,7 @@ export type OffsetToolingMachine = "Auto Haido" | "Auto Jingya" | "Baozika" | "D
 
 export type OffsetToolingValues = {
   mcNo: string;
-  status: OffsetPreparationStatus;
+  status: ToolingPreparationStatus;
   grammage: string;
   priority: OffsetToolingPriority | "";
   machine: OffsetToolingMachine | "";
@@ -475,7 +477,18 @@ export type WorkflowStage =
   | "order-production"
   | "completed";
 
+export type SampleAttachmentInput = { name: string; size: number; mimeType: string; base64: string };
+export type SampleAttachment = SampleAttachmentInput & { uploadedAt: string; uploadedBy: string };
+
+export type OffsetPrintingStatuses = { printing: "Waiting" | "Done"; glue: "Waiting" | "Done"; finishing: "Waiting" | "Done"; diecut: "Waiting" | "Done" };
+
 export type Order = {
+  offsetPrinting?: { statuses: OffsetPrintingStatuses; notes: string; recordedAt: string; updatedBy: string };
+  /** Snapshots captured before QC sends a project back for correction. */
+  qcRevisions?: { target: WorkflowStage; label: string; date: string; user: string; notes: string; previousData: unknown; source?: "qc" | "sample-decision" }[];
+  qcRevisionTarget?: WorkflowStage;
+  qcRevisionTargets?: WorkflowStage[];
+  sampleAttachment?: SampleAttachment;
   requirementBranch?: StandaloneRequirementKind;
   sourceProjectId?: string;
   sampleSubmissions?: { submittedDate: string; recordedAt: string }[];

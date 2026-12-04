@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { useWorkflowOrders } from "@/components/workflow/workflow-provider";
+import { sidebarProjectCounts } from "@/lib/sidebar-project-counts";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/components/auth/auth-provider";
@@ -26,11 +28,13 @@ function NavigationLink({
   pathname,
   onNavigate,
   nested = false,
+  count,
 }: {
   item: (typeof workspaceNavigationItems | typeof closingNavigationItems | typeof systemNavigationItems)[number];
   pathname: string;
   onNavigate: () => void;
   nested?: boolean;
+  count?: number;
 }) {
   const active = isNavigationItemActive(item, pathname);
 
@@ -43,7 +47,7 @@ function NavigationLink({
     >
       <Icon name={item.icon} />
       <span>{item.label}</span>
-      {item.count ? <b>{item.count}</b> : null}
+      {count !== undefined ? <b aria-label={`${count} projects`}>{count}</b> : null}
     </Link>
   );
 }
@@ -52,8 +56,10 @@ function WorkflowNavigationGroup({
   group,
   pathname,
   onNavigate,
+  counts,
 }: {
   group: (typeof workflowNavigationGroups)[number];
+  counts: Record<string, number>;
   pathname: string;
   onNavigate: () => void;
 }) {
@@ -82,6 +88,7 @@ function WorkflowNavigationGroup({
                 key={item.href}
                 item={item}
                 pathname={pathname}
+                count={counts[item.href]}
                 onNavigate={onNavigate}
                 nested
               />
@@ -99,9 +106,13 @@ function WorkflowNavigationGroup({
 export function Sidebar({ open, visible, onClose, onLogout }: SidebarProps) {
   const pathname = usePathname();
   const { user } = useAuth();
+  const { orders } = useWorkflowOrders();
+  const counts = useMemo(() => sidebarProjectCounts(orders, user?.role === "Intern"), [orders, user?.role]);
   const allowedItem = (item: { href: string }) => Boolean(user && canAccessPath(user.role, item.href));
   const visibleClosingItems = closingNavigationItems.filter(allowedItem);
   const visibleSystemItems = systemNavigationItems.filter(allowedItem);
+  const intern = user?.role === "Intern";
+  const internWorkspaceItems = workspaceNavigationItems.filter((item) => ["/dashboard", "/converting/tooling-progress", "/converting/rubber-order-setting"].includes(item.href) && allowedItem(item));
   const visibleWorkflowGroups = workflowNavigationGroups
     .map(group => ({ ...group, items: group.items.filter(allowedItem) }))
     .filter(group => group.items.length > 0);
@@ -146,29 +157,32 @@ export function Sidebar({ open, visible, onClose, onLogout }: SidebarProps) {
 
         <nav className="navigation" aria-label="Main navigation">
           <p className="nav-label">WORKSPACE</p>
-          {sharedDesignItems.map((item) => (
+          {(intern ? internWorkspaceItems : sharedDesignItems).map((item) => (
             <NavigationLink
               key={item.href}
               item={item}
               pathname={pathname}
+              count={counts[item.href]}
               onNavigate={onClose}
             />
           ))}
 
-          {visibleWorkflowGroups.map((group) => (
+          {!intern && visibleWorkflowGroups.map((group) => (
             <WorkflowNavigationGroup
               key={group.id}
               group={group}
+              counts={counts}
               pathname={pathname}
               onNavigate={onClose}
             />
           ))}
 
-          {downstreamItems.map((item) => (
+          {!intern && downstreamItems.map((item) => (
             <NavigationLink
               key={item.href}
               item={item}
               pathname={pathname}
+              count={counts[item.href]}
               onNavigate={onClose}
             />
           ))}
@@ -179,6 +193,7 @@ export function Sidebar({ open, visible, onClose, onLogout }: SidebarProps) {
               key={item.href}
               item={item}
               pathname={pathname}
+              count={counts[item.href]}
               onNavigate={onClose}
             />
           ))}
@@ -189,6 +204,7 @@ export function Sidebar({ open, visible, onClose, onLogout }: SidebarProps) {
               key={item.href}
               item={item}
               pathname={pathname}
+              count={counts[item.href]}
               onNavigate={onClose}
             />
           ))}

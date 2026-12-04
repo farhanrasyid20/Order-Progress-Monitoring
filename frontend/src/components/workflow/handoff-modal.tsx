@@ -5,6 +5,8 @@ import { useWorkflowOrders } from "./workflow-provider";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import type { Order } from "@/types/order";
+import type { WorkflowStage } from "@/types/order";
+import { qcRevisionTargets } from "@/lib/qc-revision";
 
 export type HandoffModalProps = {
   order: Order;
@@ -29,10 +31,13 @@ export function HandoffModal({
   language = "id",
 }: HandoffModalProps) {
   const titleId = useId();
-  const { advanceOrder } = useWorkflowOrders();
+  const { advanceOrder, returnQcRevision } = useWorkflowOrders();
   const [pic] = useState(order.pic === "-" ? "" : order.pic);
   const [reference] = useState(`${order.no}-${referencePrefix}`);
   const [notes, setNotes] = useState("");
+  const [decision, setDecision] = useState("continue");
+  const [revisionTargets, setRevisionTargets] = useState<WorkflowStage[]>([]);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -45,6 +50,13 @@ export function HandoffModal({
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (order.stage === "quality-control" && decision === "revision") {
+      if (!revisionTargets.length) { setError("Please select at least one revision destination."); return; }
+      const result = returnQcRevision(order.id, revisionTargets, notes, order.updatedAt);
+      if (result) { setError(result); return; }
+      onClose();
+      return;
+    }
     advanceOrder(order.id, {
       pic,
       description: `${title}: ${reference}${notes.trim() ? ` - ${notes.trim()}` : ""}`,
@@ -79,6 +91,11 @@ export function HandoffModal({
 
         <form className="modal-form" onSubmit={handleSubmit}>
           <div className="modal-form-grid">
+            {order.stage === "quality-control" ? <>
+              <label className="modal-field"><span>QC Decision</span><select value={decision} onChange={(event) => { setDecision(event.target.value); setError(""); }}><option value="continue">Continue to FA Report</option><option value="revision">Revision</option></select></label>
+              {decision === "revision" ? <fieldset className="modal-field modal-field-full qc-revision-destinations"><legend>Revision Destinations *</legend><p>Select all processes that need revision.</p>{qcRevisionTargets(order).map((item) => <label key={item.stage}><input type="checkbox" checked={revisionTargets.includes(item.stage)} onChange={(event) => { setRevisionTargets((current) => event.target.checked ? [...current, item.stage] : current.filter((stage) => stage !== item.stage)); setError(""); }} /> <span>{item.label}</span></label>)}</fieldset> : null}
+              {decision === "revision" && !qcRevisionTargets(order).length ? <p className="project-form-error" role="alert">Earlier preparation data for this project is incomplete. Revision cannot be routed automatically.</p> : null}
+            </> : null}
             <label className="modal-field">
               <span>PIC</span>
               <input value={pic} disabled />
@@ -97,12 +114,13 @@ export function HandoffModal({
               />
             </label>
           </div>
+          {error ? <p className="project-form-error" role="alert">{error}</p> : null}
           <footer className="modal-actions">
             <Button type="button" variant="secondary" onClick={onClose}>
               {language === "en" ? "Cancel" : "Batal"}
             </Button>
             <Button type="submit" icon="arrow">
-              {language === "en" ? "Save & Continue to" : "Simpan & Lanjut ke"} {nextLabel}
+              {decision === "revision" && order.stage === "quality-control" ? "Send for Revision" : <>{language === "en" ? "Save & Continue to" : "Simpan & Lanjut ke"} {nextLabel}</>}
             </Button>
           </footer>
         </form>

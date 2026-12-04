@@ -7,12 +7,13 @@ import { Badge } from "@/components/ui/badge";
 import { Icon } from "@/components/ui/icon";
 import { englishOffsetLabel } from "@/lib/offset-labels";
 import { offsetHandoffStatus } from "@/lib/offset-handoff-status";
-import { canEditOffsetVarnish, hasValidOffsetVarnishCompletion } from "@/lib/offset-preparation";
+import { hasValidOffsetVarnishCompletion } from "@/lib/offset-preparation";
 import { canRequestOffsetPreparationEdit, canEditOffsetPrinting } from "@/lib/offset-readiness";
+import { hasConvertingRequirementCompletion } from "@/lib/requirement-queue";
 import { isOffsetQueueCompleted } from "@/lib/offset-queue";
 import type { MaterialRequestStatus, Order, StandaloneRequirementKind } from "@/types/order";
 
-type QueueStatusPresentation = "tooling" | "rubber" | "material" | "offset-prepress" | "offset-material" | "offset-tooling" | "varnish";
+type QueueStatusPresentation = "tooling" | "rubber" | "material" | "offset-prepress" | "offset-material" | "offset-tooling" | "varnish" | "combined-tooling";
 
 const materialStatusLabels: Record<MaterialRequestStatus, string> = {
   draft: "Draft", requested: "Requested", released: "Released", received: "Received", on_hold: "On Hold",
@@ -27,6 +28,7 @@ export type OrderTableProps = {
   /** Renders the selected queue-record status and the preceding handoff remark without badges. */
   statusPresentation?: QueueStatusPresentation;
   offsetPrintingQueue?: boolean;
+  combinedTooling?: boolean;
   /** Queue pages can opt into their context-specific PIC field. */
   personLabel?: string;
   personForOrder?: (order: Order) => string;
@@ -59,6 +61,7 @@ function routeLabel(order: Order) {
 }
 
 function selectedQueueStatus(order: Order, presentation: QueueStatusPresentation) {
+  if (presentation === "combined-tooling") return selectedQueueStatus(order, order.workflow.preparationType === "offset" ? "offset-tooling" : "tooling");
   if (presentation === "tooling" || presentation === "rubber") {
     const record = (presentation === "tooling" ? order.toolingOrders : order.rubberOrders).at(-1);
     return record ? offsetPreparationStatusLabel(record.status) : "-";
@@ -84,6 +87,7 @@ function prepressStatusSummary(order: Order) {
 }
 
 function previousStageRemark(order: Order, presentation: QueueStatusPresentation) {
+  if (presentation === "combined-tooling") return previousStageRemark(order, order.workflow.preparationType === "offset" ? "offset-tooling" : "tooling");
   if (presentation === "varnish") return order.offsetVarnish?.remark.trim() || "-";
   if (presentation.startsWith("offset-")) {
     if (presentation === "offset-material") {
@@ -115,6 +119,7 @@ export function OrderTable({
   requirementKind,
   statusPresentation,
   offsetPrintingQueue = false,
+  combinedTooling = false,
   personLabel = "Designer",
   personForOrder = (order) => order.pic,
   onViewOrder,
@@ -125,14 +130,15 @@ export function OrderTable({
   const queuePerson = (order: Order) => personForOrder(order)?.trim() || "-";
   const editDisabled = (order: Order) => {
     if (order.workflow.currentStatus === "cancelled") return true;
-    if (statusPresentation === "offset-tooling") return false;
-    if (statusPresentation === "varnish") return !canEditOffsetVarnish(order) && !hasValidOffsetVarnishCompletion(order);
+    if (statusPresentation === "offset-tooling" || statusPresentation === "combined-tooling") return false;
+    if (statusPresentation === "varnish" || offsetPrintingQueue) return false;
     if (statusPresentation === "offset-prepress") return !canRequestOffsetPreparationEdit(order, "prepress");
     if (statusPresentation === "offset-material") return !canRequestOffsetPreparationEdit(order, "material");
-    return (offsetPrintingQueue || (order.stage === "offset-press" && order.workflow.preparationType === "offset")) && !canEditOffsetPrinting(order);
+    return order.stage === "offset-press" && order.workflow.preparationType === "offset" && !canEditOffsetPrinting(order);
   };
   const hasPreparationCompletion = (order: Order) => {
     if (order.workflow.currentStatus === "cancelled") return false;
+    if (statusPresentation === "combined-tooling") return order.workflow.preparationType === "offset" ? isOffsetQueueCompleted(order, "offset-plate") : hasConvertingRequirementCompletion(order, "tooling");
     if (statusPresentation === "offset-prepress") return isOffsetQueueCompleted(order, "offset-prepress");
     if (statusPresentation === "offset-material") return isOffsetQueueCompleted(order, "offset-material-request");
     if (statusPresentation === "offset-tooling") return isOffsetQueueCompleted(order, "offset-plate");
@@ -180,12 +186,12 @@ export function OrderTable({
           <col style={{ width: "17%" }} />
           <col style={{ width: "23%" }} />
           <col style={{ width: "12%" }} />
-          <col style={{ width: "11%" }} />
+          <col style={{ width: "11%" }} />{combinedTooling ? <col style={{ width: "10%" }} /> : null}
         </colgroup>
         <thead><tr>
           <th scope="col">Action</th><th scope="col">Status</th><th scope="col">Sample Number</th>
           <th scope="col">Current Process</th><th scope="col">Customer &amp; Product</th>
-          <th scope="col">{personLabel}</th><th scope="col">Deadline</th>
+          <th scope="col">{personLabel}</th><th scope="col">Deadline</th>{combinedTooling ? <th scope="col">Process Type</th> : null}
         </tr></thead>
         <tbody>{visibleOrders.map(order => {
           const completionClass = hasPreparationCompletion(order) ? "offset-preparation-status-complete" : undefined;
@@ -199,7 +205,7 @@ export function OrderTable({
           <td>{englishOffsetLabel(order.process)}</td>
           <td><strong>{order.customer}</strong><span>{order.product}</span></td>
           <td>{queuePerson(order)}</td>
-          <td>{order.deadline}</td>
+          <td>{order.deadline}</td>{combinedTooling ? <td>{order.workflow.preparationType === "offset" ? "Offset" : "Converting"}</td> : null}
         </tr>; })}</tbody>
       </table>
       {visibleOrders.length === 0 ? <div className="empty-state">

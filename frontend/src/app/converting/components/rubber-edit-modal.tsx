@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useState } from "react";
 import { useWorkflowOrders } from "@/components/workflow/workflow-provider";
-import { offsetPreparationStatusOptions, preparationOrderFormStatus } from "@/lib/offset-preparation-status";
+import { toolingStatusOptions, toolingFormStatus } from "@/lib/offset-preparation-status";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { convertingRequirementCanContinue, convertingRequirementSnapshot, validateConvertingRequirement } from "@/lib/requirement-queue";
@@ -34,9 +34,11 @@ export function RubberEditModal({ order, onClose, onSaved }: RubberEditModalProp
   const savedRequestedBy = [latest?.requestedBy, order.pic]
     .find(value => value?.trim() && value.trim() !== "-")?.trim() || "";
   const [requirementType, setRequirementType] = useState(savedRequirementType || "Rubber 4MM");
-  const [status, setStatus] = useState(() => preparationOrderFormStatus(latest?.status));
-  const [orderDate] = useState(latest?.orderDate ?? "");
-  const [expectedDate] = useState(latest?.expectedDate ?? "");
+  const [status, setStatus] = useState(() => toolingFormStatus(latest?.status));
+  const [orderDate, setOrderDate] = useState(latest?.orderDate ?? "");
+  const [expectedDate, setExpectedDate] = useState(latest?.expectedDate ?? "");
+  const revising = order.qcRevisionTarget === "rubber-order-setting" || Boolean(order.qcRevisionTargets?.includes("rubber-order-setting"));
+  const [datesReset, setDatesReset] = useState(false);
   const [arrivalDate, setArrivalDate] = useState(latest?.arrivalDate ?? "");
   const [requestedBy, setRequestedBy] = useState(savedRequestedBy);
   const [supplier, setSupplier] = useState(latest?.supplier ?? "");
@@ -108,7 +110,7 @@ export function RubberEditModal({ order, onClose, onSaved }: RubberEditModalProp
               <span>Requirement Type</span>
               <select
                 value={requirementType}
-                disabled={Boolean(savedRequirementType)}
+                disabled={Boolean(savedRequirementType) && !revising}
                 onChange={(event) =>
                   setRequirementType(event.target.value)
                 }
@@ -124,10 +126,10 @@ export function RubberEditModal({ order, onClose, onSaved }: RubberEditModalProp
               <select
                 value={status}
                 required
-                onChange={(event) => setStatus(preparationOrderFormStatus(event.target.value))}
+                onChange={(event) => { const next = toolingFormStatus(event.target.value); setStatus(next); if (next === "ready") { setDatesReset(true); setOrderDate(""); setExpectedDate(""); setArrivalDate(""); } }}
               >
                 {!status && <option value="" disabled>Select Status</option>}
-                {offsetPreparationStatusOptions.map((option) => (
+                {toolingStatusOptions.map((option) => (
                   <option key={option.value} value={option.value}>
                     {option.label}
                   </option>
@@ -136,31 +138,31 @@ export function RubberEditModal({ order, onClose, onSaved }: RubberEditModalProp
             </label>
             <label className="modal-field">
               <span>Order By / PIC</span>
-              <input value={requestedBy} disabled={Boolean(savedRequestedBy)} onChange={(event) => setRequestedBy(event.target.value)} required />
+              <input value={requestedBy} disabled={Boolean(savedRequestedBy) && !revising} onChange={(event) => setRequestedBy(event.target.value)} required />
             </label>
             <label className="modal-field">
               <span>Order Date</span>
-              <input type="date" value={orderDate} disabled />
+              <input type="date" value={orderDate} disabled={status === "ready" || (!revising && !datesReset && Boolean(latest?.orderDate))} onChange={(event) => setOrderDate(event.target.value)} />
             </label>
             <label className="modal-field">
               <span>Expected Arrival Date</span>
-              <input type="date" value={expectedDate} disabled />
+              <input type="date" value={expectedDate} disabled={status === "ready" || (!revising && !datesReset && Boolean(latest?.expectedDate))} onChange={(event) => setExpectedDate(event.target.value)} />
             </label>
             <label className="modal-field">
-              <span>Received Date *</span>
-              <input type="date" value={arrivalDate} onChange={(event) => setArrivalDate(event.target.value)} required />
+              <span>Received Date {status !== "ready" ? "*" : ""}</span>
+              <input type="date" value={arrivalDate} disabled={status === "ready"} onChange={(event) => setArrivalDate(event.target.value)} required={status !== "ready"} />
             </label>
             <label className="modal-field">
-              <span>Supplier / Vendor *</span>
-              <input value={supplier} onChange={(event) => setSupplier(event.target.value)} required />
+              <span>Supplier / Vendor {status !== "ready" ? "*" : ""}</span>
+              <input value={supplier} onChange={(event) => setSupplier(event.target.value)} required={status !== "ready"} />
             </label>
             <label className="modal-field">
-              <span>Invoice Number *</span>
-              <input value={invoiceNumber} onChange={(event) => setInvoiceNumber(event.target.value)} required />
+              <span>Invoice Number {status !== "ready" ? "*" : ""}</span>
+              <input value={invoiceNumber} onChange={(event) => setInvoiceNumber(event.target.value)} required={status !== "ready"} />
             </label>
             <label className="modal-field">
-              <span>Price *</span>
-              <input value={price} onChange={(event) => setPrice(event.target.value)} placeholder="Amount in IDR" required />
+              <span>Price {status !== "ready" ? "*" : ""}</span>
+              <input value={price} onChange={(event) => setPrice(event.target.value)} placeholder="Amount in IDR" required={status !== "ready"} />
             </label>
             <label className="modal-field modal-field-full">
               <span>Remark</span>

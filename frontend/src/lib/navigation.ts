@@ -6,7 +6,6 @@ export type NavigationItem = {
   label: string;
   href: string;
   icon: IconName;
-  count?: number;
   group: "workspace" | "closing" | "system";
   /** A route-specific workflow group shown after the shared design flow. */
   flow?: WorkflowFlow;
@@ -27,7 +26,6 @@ export const navigationItems: readonly NavigationItem[] = [
     label: "Incoming Design",
     href: "/orders",
     icon: "box",
-    count: 12,
     group: "workspace",
   },
   {
@@ -100,11 +98,14 @@ export const navigationItems: readonly NavigationItem[] = [
     flow: "offset",
   },
   {
-    label: "QC Check / FA Report",
+    label: "QC Check",
     href: "/quality-control",
     icon: "shield",
     group: "closing",
   },
+  { label: "FA Report", href: "/fa-report", icon: "file", group: "closing" },
+  { label: "Ready to Submit", href: "/submit-sample", icon: "check", group: "closing" },
+  { label: "Sample Decision", href: "/after-sample", icon: "check", group: "closing" },
   {
     label: "History & Archive",
     href: "/history-archive",
@@ -153,9 +154,6 @@ export const workflowNavigationGroups: readonly WorkflowNavigationGroup[] = [
  * The longest matching href wins so this remains correct when nested routes grow.
  */
 export function getNavigationItem(pathname: string) {
-  if (["/quality-control", "/fa-report", "/submit-sample", "/after-sample"].includes(pathname)) {
-    return navigationItems.find((item) => item.href === "/quality-control");
-  }
   if (pathname.startsWith("/history-archive")) {
     return navigationItems.find((item) => item.href === "/history-archive");
   }

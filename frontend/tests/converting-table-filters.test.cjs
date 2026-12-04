@@ -254,7 +254,8 @@ test("WorkflowStageView combines unpaginated search, PIC, and record status filt
   assert.match(source, /order\.materialRequests\.at\(-1\)\?\.status/);
   assert.match(source, /order\.sampleProgress\?\.at\(-1\)\?\.pic/);
   assert.match(source, /convertingTableFilter !== "sample"/);
-  assert.match(source, /if \(kind === "offset-tooling" \|\| kind === "tooling" \|\| kind === "rubber"\) return \[\.\.\.offsetPreparationStatusOptions, completedOption\]/);
+  assert.match(source, /if \(kind === "offset-tooling" \|\| kind === "tooling"\) return \[\.\.\.toolingStatusOptions, completedOption\]/);
+  assert.match(source, /if \(kind === "rubber"\) return \[\.\.\.toolingStatusOptions, completedOption\]/);
   assert.match(source, /hasConvertingRequirementCompletion\(order, convertingRequirement\)/);
 
   const statusFunction = source.slice(source.indexOf("function recordStatusFor"), source.indexOf("function recordPicFor"));

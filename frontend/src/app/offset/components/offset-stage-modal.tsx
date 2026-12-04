@@ -4,9 +4,10 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 import { useWorkflowOrders } from "@/components/workflow/workflow-provider";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
+import { offsetPrintingDone, offsetPrintingFields, waitingOffsetPrinting } from "@/lib/offset-printing";
 import { canEditOffsetPrinting } from "@/lib/offset-readiness";
-import { useOffsetContinueConfirmation } from "./offset-continue-confirmation";
-import type { Order } from "@/types/order";
+import { PreparationSaveDialog, useOffsetContinueConfirmation } from "./offset-continue-confirmation";
+import type { OffsetPrintingStatuses, Order } from "@/types/order";
 
 export type OffsetStageModalProps = {
   order: Order;
@@ -18,13 +19,15 @@ export type OffsetStageModalProps = {
 /** Press / Printing handoff to QC Checking. */
 export function OffsetStageModal({ order, onClose, title, nextLabel }: OffsetStageModalProps) {
   const titleId = useId();
-  const { orders, completeOffsetPrinting } = useWorkflowOrders();
-  const [notes, setNotes] = useState("");
+  const { orders, completeOffsetPrinting, saveOffsetPrinting } = useWorkflowOrders();
+  const [notes, setNotes] = useState(order.offsetPrinting?.notes ?? "");
+  const [statuses, setStatuses] = useState<OffsetPrintingStatuses>(() => order.offsetPrinting?.statuses ?? waitingOffsetPrinting());
   const [saveError, setSaveError] = useState("");
+  const [showStatusWarning, setShowStatusWarning] = useState(false);
   const currentOrder = orders.find((item) => item.id === order.id);
   const canEdit = Boolean(currentOrder && canEditOffsetPrinting(currentOrder));
   const { requestConfirmation, confirmation } = useOffsetContinueConfirmation(() => {
-    const error = completeOffsetPrinting(order.id, notes, order.updatedAt);
+    const error = completeOffsetPrinting(order.id, notes, order.updatedAt, statuses);
     if (error) { setSaveError(error); return; }
     onClose();
   });
@@ -38,9 +41,20 @@ export function OffsetStageModal({ order, onClose, title, nextLabel }: OffsetSta
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [onClose]);
 
+  const saveDraft = () => {
+    const error = saveOffsetPrinting(order.id, notes, order.updatedAt, statuses);
+    if (error) setSaveError(error); else onClose();
+  };
+
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (canEdit) requestConfirmation();
+    if (!canEdit) return;
+    if (!offsetPrintingDone(statuses)) {
+      setShowStatusWarning(true);
+      return;
+    }
+    setSaveError("");
+    requestConfirmation();
   };
 
   return (
@@ -82,6 +96,12 @@ export function OffsetStageModal({ order, onClose, title, nextLabel }: OffsetSta
               <span>Target Completion Date</span>
               <input value={order.deadline} disabled />
             </label>
+            {offsetPrintingFields.map(([key, label]) => <label className="modal-field" key={key}>
+              <span>{label}</span>
+              <select value={statuses[key]} disabled={!canEdit} onChange={(event) => { setStatuses((current) => ({ ...current, [key]: event.target.value as "Waiting" | "Done" })); setSaveError(""); }}>
+                <option value="Waiting">Waiting</option><option value="Done">Done</option>
+              </select>
+            </label>)}
             <label className="modal-field modal-field-full">
               <span>Process Notes</span>
               <textarea
@@ -98,11 +118,13 @@ export function OffsetStageModal({ order, onClose, title, nextLabel }: OffsetSta
             <Button type="button" variant="secondary" onClick={onClose}>
               Cancel
             </Button>
+            <Button type="button" variant="secondary" onClick={saveDraft} disabled={!canEdit}>Save Draft</Button>
             <Button type="submit" icon="arrow" disabled={!canEdit}>
               Complete &amp; Continue
             </Button>
           </footer>
         </form>
+        {showStatusWarning ? <PreparationSaveDialog dismissOnBackdrop title="Unable to continue" message="Printing, Glue, Finishing, and Diecut must all be Done before continuing to QC Check." onCancel={() => setShowStatusWarning(false)} /> : null}
         {confirmation}
       </section>
     </div>

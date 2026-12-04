@@ -19,10 +19,14 @@ import { RequirementDetails } from "./requirement-details";
 import { MaterialRequestDetails } from "./material-request-details";
 import { SampleProgressDetails } from "./sample-progress-details";
 import { ArchiveProjectDetails } from "./archive-project-details";
+import { QcRevisionHistory } from "./qc-revision-history";
+import { SampleAttachmentDetails } from "./sample-attachment-details";
+import type { SampleAttachmentInput } from "@/types/order";
 
 export type ProjectHistoryModalProps = {
   order: Order;
   onClose: () => void;
+  onAttachSampleFile?: (attachment: SampleAttachmentInput, expectedUpdatedAt: string) => string;
   onEditPreparation?: () => void;
   onToolingDraftSaved?: () => void;
   onPreparationUpdated?: () => void;
@@ -90,7 +94,7 @@ function historyChange(record: ProcessHistoryRecord) {
 }
 
 /** Shared audit detail for records after they move beyond Incoming Design. */
-export function ProjectHistoryModal({ order, onClose, onEditPreparation, onToolingDraftSaved, onPreparationUpdated, offsetPreparationDetails, requirementKind, materialRequest = false, sampleProgress = false, archiveDetails = false, offsetDetails = false, showOffsetPrepressPreparation = false }: ProjectHistoryModalProps) {
+export function ProjectHistoryModal({ order, onClose, onAttachSampleFile, onEditPreparation, onToolingDraftSaved, onPreparationUpdated, offsetPreparationDetails, requirementKind, materialRequest = false, sampleProgress = false, archiveDetails = false, offsetDetails = false, showOffsetPrepressPreparation = false }: ProjectHistoryModalProps) {
   const titleId = useId();
   const qcDetails = order.stage === "quality-control" && !archiveDetails && !requirementKind && !materialRequest && !sampleProgress && !offsetDetails;
   const faDetails = order.stage === "fa-report" && !archiveDetails && !requirementKind && !materialRequest && !sampleProgress && !offsetDetails;
@@ -166,6 +170,9 @@ export function ProjectHistoryModal({ order, onClose, onEditPreparation, onTooli
           </div>
 
           {prepressDetails ? <OffsetPrepressPreparationDetails order={order} onSubmitted={onPreparationUpdated} onToolingDraftSaved={onToolingDraftSaved} /> : null}
+
+          <QcRevisionHistory order={order} />
+          {(archiveDetails || decisionDetails) && !order.sampleAttachment ? <SampleAttachmentDetails order={order} onAttach={archiveDetails ? onAttachSampleFile : undefined} /> : null}
 
           {qcDetails || faDetails || readyDetails || decisionDetails ? <>
             <SampleProgressDetails order={order} fullProjectInformation />

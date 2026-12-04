@@ -18,6 +18,7 @@ export type OrderFiltersProps = {
   onPreparationTypeChange?: (value: string) => void;
   /** Opt-out for converting queues that only need Search and PIC controls. */
   showPreparationType?: boolean;
+  preparationTypeLabel?: string;
   searchPlaceholder?: string;
   /** Retained for the History & Archive view, which still filters closed records by status. */
   status?: string;
@@ -37,6 +38,7 @@ export function OrderFilters({
   onQueryChange,
   onPreparationTypeChange,
   showPreparationType = true,
+  preparationTypeLabel = "Preparation Type",
   searchPlaceholder = "Search Sample Number, customer, or PIC...",
   onPicChange,
   status,
@@ -87,9 +89,9 @@ export function OrderFilters({
         <select
           value={preparationType ?? ""}
           onChange={(event) => onPreparationTypeChange?.(event.target.value)}
-          aria-label="Filter by preparation type"
+          aria-label={`Filter by ${preparationTypeLabel.toLowerCase()}`}
         >
-          <option value="">Preparation Type: All</option>
+          <option value="">{preparationTypeLabel}: All</option>
           <option value="converting">Converting</option>
           <option value="offset">Offset</option>
         </select>

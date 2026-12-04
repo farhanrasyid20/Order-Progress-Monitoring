@@ -13,6 +13,7 @@ function workflowHarness() {
   let failWrites = false;
   let refCursor = 0;
   let actor = "Farhan";
+  let actorRole = "design";
   let cursor = 0;
   const react = {
     createContext: () => ({ Provider: "provider" }),
@@ -62,7 +63,7 @@ function workflowHarness() {
   const api = () => {
     cursor = 0;
     refCursor = 0;
-    return WorkflowOrdersProvider({ children: null, currentUserName: actor }).props.value;
+    return WorkflowOrdersProvider({ children: null, currentUserName: actor, currentUserRole: actorRole }).props.value;
   };
   const original = structuredClone(api().orders[0]);
   states[2] = true;
@@ -88,8 +89,244 @@ function workflowHarness() {
     if (task === "mi") return current.saveMaterialRequest("parallel-project", material(status), complete);
     return current[task === "tooling" ? "saveToolingRequirement" : "saveRubberRequirement"]("parallel-project", requirement(task, status), complete, mode);
   }
-  return { api, queue, start, save, states, load, failWrites: (fail) => { failWrites = fail; }, loginAs: (name) => { actor = name; } };
+  return { api, queue, start, save, states, load, persisted, failWrites: (fail) => { failWrites = fail; }, loginAs: (name, role = "design") => { actor = name; actorRole = role; } };
 }
+
+function reachSampleDecision(h) {
+  h.start(["rubber"]);
+  h.save("rubber"); h.save("mi");
+  h.api().advanceOrder("parallel-project", {}, { pic: "PIC", deadline: "", sampleNumber: "SAMPLE", notes: "Before" });
+  h.api().advanceOrder("parallel-project");
+  h.api().advanceOrder("parallel-project");
+  h.api().submitSample("parallel-project", "2026-10-30");
+  assert.equal(h.api().orders[0].stage, "sample-completed");
+}
+
+const sampleFile = { name: "sample.bin", size: 5, mimeType: "application/octet-stream", base64: "SGVsbG8=" };
+
+test("Sample Decision atomically saves an optional file, persists it, and enforces one file", () => {
+  const h = workflowHarness();
+  reachSampleDecision(h);
+  let order = h.api().orders[0];
+  h.loginAs("QC User", "qc");
+  assert.match(h.api().completeSampleDecision(order.id, "approve", "PIC", "", sampleFile, order.updatedAt), /Only Design/);
+  assert.equal(h.api().orders[0].stage, "sample-completed");
+  h.loginAs("Design", "design");
+  assert.match(h.api().completeSampleDecision(order.id, "approve", "PIC", "", { ...sampleFile, size: 1024 * 1024 + 1 }, order.updatedAt), /1 MB/);
+  assert.match(h.api().completeSampleDecision(order.id, "approve", "PIC", "", { ...sampleFile, base64: "invalid" }, order.updatedAt), /could not be read/);
+  h.failWrites(true);
+  assert.match(h.api().completeSampleDecision(order.id, "approve", "PIC", "", sampleFile, order.updatedAt), /could not be saved/);
+  assert.equal(h.api().orders[0].stage, "sample-completed");
+  assert.equal(h.api().orders[0].sampleAttachment, undefined);
+  h.failWrites(false);
+  assert.equal(h.api().completeSampleDecision(order.id, "approve", "PIC", "Approved", sampleFile, order.updatedAt), "");
+  order = h.api().orders[0];
+  assert.equal(order.stage, "completed");
+  assert.equal(order.sampleAttachment.base64, sampleFile.base64);
+  assert.equal(order.sampleAttachment.uploadedBy, "Design");
+  assert.equal(JSON.parse(h.persisted.get("cots-workflow-orders-v1"))[0].sampleAttachment.name, sampleFile.name);
+  assert.match(h.api().addArchivedSampleAttachment(order.id, sampleFile, order.updatedAt), /already has/);
+});
+
+test("History & Archive accepts a missing sample file only from Design or Superadmin", () => {
+  const h = workflowHarness();
+  reachSampleDecision(h);
+  let order = h.api().orders[0];
+  assert.equal(h.api().completeSampleDecision(order.id, "approve", "PIC", "", undefined, order.updatedAt), "");
+  order = h.api().orders[0];
+  h.loginAs("QC User", "qc");
+  assert.match(h.api().addArchivedSampleAttachment(order.id, sampleFile, order.updatedAt), /Only Design/);
+  h.loginAs("Admin", "superadmin");
+  assert.match(h.api().addArchivedSampleAttachment(order.id, sampleFile, "stale"), /changed/);
+  assert.equal(h.api().addArchivedSampleAttachment(order.id, sampleFile, order.updatedAt), "");
+  order = h.api().orders[0];
+  assert.equal(order.sampleAttachment.uploadedBy, "Admin");
+  assert.equal(order.processHistory.at(-1).process, "sample_attachment_uploaded");
+  assert.match(h.api().addArchivedSampleAttachment(order.id, sampleFile, order.updatedAt), /already has/);
+});
+
+test("Sample Decision revision stores its file and revision together", () => {
+  const h = workflowHarness();
+  reachSampleDecision(h);
+  let order = h.api().orders[0];
+  h.failWrites(true);
+  assert.match(h.api().returnSampleRevision(order.id, ["rubber-order-setting"], "Fix", order.updatedAt, sampleFile), /could not be saved/);
+  assert.equal(h.api().orders[0].stage, "sample-completed");
+  assert.equal(h.api().orders[0].sampleAttachment, undefined);
+  h.failWrites(false);
+  assert.equal(h.api().returnSampleRevision(order.id, ["rubber-order-setting"], "Fix", order.updatedAt, sampleFile), "");
+  order = h.api().orders[0];
+  assert.equal(order.stage, "rubber-order-setting");
+  assert.equal(order.sampleAttachment.name, sampleFile.name);
+  assert.equal(order.processHistory.at(-1).process, "sample_decision");
+});
+
+test("a file can be added after a Sample Decision cancellation, but not to unrelated archives", () => {
+  const h = workflowHarness();
+  reachSampleDecision(h);
+  let order = h.api().orders[0];
+  assert.equal(h.api().completeSampleDecision(order.id, "cancel", "PIC", "Cancelled", undefined, order.updatedAt), "");
+  order = h.api().orders[0];
+  assert.equal(order.workflow.currentStatus, "cancelled");
+  assert.equal(h.api().addArchivedSampleAttachment(order.id, sampleFile, order.updatedAt), "");
+  assert.equal(h.api().orders[0].sampleAttachment.name, sampleFile.name);
+
+  const unrelated = workflowHarness();
+  unrelated.start(["rubber"]);
+  assert.equal(unrelated.api().cancelIncomingProject("parallel-project", "Cancelled before sample"), "");
+  const cancelled = unrelated.api().orders[0];
+  assert.match(unrelated.api().addArchivedSampleAttachment(cancelled.id, sampleFile, cancelled.updatedAt), /Sample Decision/);
+});
+
+test("QC revision reopens Rubber, preserves old data, and returns via Sample Progress", () => {
+  const h = workflowHarness();
+  h.start(["tooling", "rubber"]);
+  h.save("tooling"); h.save("rubber"); h.save("mi");
+  let order = h.api().orders[0];
+  assert.equal(order.stage, "sample-progress");
+  h.api().advanceOrder(order.id, {}, { pic: "PIC", deadline: "", sampleNumber: "SAMPLE", notes: "Initial sample" });
+  order = h.api().orders[0];
+  assert.equal(order.stage, "quality-control");
+  const previous = structuredClone(order.rubberOrders.at(-1));
+  assert.equal(h.api().returnQcRevision(order.id, "rubber-order-setting", "Rubber needs correction", order.updatedAt), "");
+  order = h.api().orders[0];
+  assert.equal(order.stage, "rubber-order-setting");
+  assert.deepEqual(order.qcRevisions[0].previousData, previous);
+  assert.equal(order.qcRevisions[0].notes, "Rubber needs correction");
+  const { QcRevisionHistory } = h.load(path.resolve(__dirname, "../src/components/workflow/qc-revision-history.tsx"));
+  const html = require("react-dom/server").renderToStaticMarkup(require("react").createElement(QcRevisionHistory, { order }));
+  assert.match(html, /Rubber needs correction/);
+  assert.match(html, /rubber latest input/);
+  assert.equal(h.queue.convertingRequirementEditError(order, "rubber"), "");
+  assert.equal(h.save("rubber"), "");
+  order = h.api().orders[0];
+  assert.equal(order.stage, "sample-progress");
+  h.api().advanceOrder(order.id, {}, { pic: "PIC", deadline: "", sampleNumber: "SAMPLE", notes: "Revised sample" });
+  order = h.api().orders[0];
+  assert.equal(order.stage, "quality-control");
+  assert.deepEqual(order.qcRevisions[0].previousData, previous);
+  assert.equal(order.qcRevisionTarget, undefined);
+});
+
+test("Converting Ready Tooling continues without purchase details and remains a completed record", () => {
+  const h = workflowHarness();
+  h.start(["tooling"]);
+  const ready = { requirementType: "Tooling", status: "ready", requestedBy: "PIC", supplier: "", orderDate: null, expectedDate: null, arrivalDate: null, invoiceNumber: "", price: "", remark: "Already available" };
+  assert.match(h.api().saveToolingRequirement("parallel-project", { ...ready, orderDate: "2026-11-01" }, true), /Dates must be empty/);
+  assert.equal(h.api().saveToolingRequirement("parallel-project", ready, false), "");
+  assert.equal(h.api().orders[0].workflow.toolingForwarded, false);
+  assert.equal(h.api().saveToolingRequirement("parallel-project", ready, true), "");
+  let order = h.api().orders[0];
+  assert.equal(order.workflow.toolingReady, true);
+  assert.equal(h.queue.hasConvertingRequirementCompletion(order, "tooling"), true);
+  h.save("mi");
+  order = h.api().orders[0];
+  assert.equal(order.stage, "sample-progress");
+  assert.equal(order.toolingOrders.at(-1).status, "ready");
+  const saved = JSON.parse(h.persisted.get("cots-workflow-orders-v1"))[0];
+  assert.equal(saved.toolingOrders.at(-1).status, "ready");
+  assert.equal(h.queue.validateConvertingRequirement(ready, true, "rubber"), "");
+});
+
+test("Rubber Ready clears previously saved dates and continues without receipt details", () => {
+  const h = workflowHarness();
+  h.start(["rubber"]);
+  const ordered = { requirementType: "Rubber 4MM", requestedBy: "PIC", supplier: "Supplier", invoiceNumber: "INV", price: "100", remark: "", status: "ordered", orderDate: "2026-11-01", expectedDate: "2026-11-02", arrivalDate: "2026-11-03" };
+  assert.equal(h.api().saveRubberRequirement("parallel-project", ordered, false), "");
+  const ready = { ...ordered, status: "ready", orderDate: null, expectedDate: null, arrivalDate: null, supplier: "", invoiceNumber: "", price: "" };
+  assert.match(h.api().saveRubberRequirement("parallel-project", { ...ready, orderDate: "2026-11-01" }, true), /Dates must be empty/);
+  assert.equal(h.api().saveRubberRequirement("parallel-project", ready, true), "");
+  const saved = JSON.parse(h.persisted.get("cots-workflow-orders-v1"))[0];
+  assert.equal(saved.rubberOrders.at(-1).status, "ready");
+  assert.equal(saved.rubberOrders.at(-1).orderDate, null);
+  assert.equal(saved.rubberOrders.at(-1).expectedDate, null);
+  assert.equal(saved.rubberOrders.at(-1).arrivalDate, null);
+  assert.equal(saved.workflow.rubberForwarded, true);
+});
+
+test("QC revision follows each selected Converting step and rejects stale or invalid requests", () => {
+  for (const [target, task] of [["tooling-progress", "tooling"], ["material-request", "mi"], ["sample-progress", "sample"]]) {
+    const h = workflowHarness();
+    h.start(["tooling", "rubber"]);
+    h.save("tooling"); h.save("rubber"); h.save("mi");
+    h.api().advanceOrder("parallel-project", {}, { pic: "PIC", deadline: "", sampleNumber: "SAMPLE", notes: "Before" });
+    let order = h.api().orders[0];
+    assert.match(h.api().returnQcRevision(order.id, target, "", "stale"), /changed/i);
+    assert.match(h.api().returnQcRevision(order.id, "offset-plate", "", order.updatedAt), /destination/i);
+    h.failWrites(true);
+    assert.match(h.api().returnQcRevision(order.id, target, "", order.updatedAt), /could not be saved/i);
+    assert.equal(h.api().orders[0].stage, "quality-control");
+    h.failWrites(false);
+    assert.equal(h.api().returnQcRevision(order.id, target, "Fix", order.updatedAt), "");
+    order = h.api().orders[0];
+    assert.equal(order.stage, target);
+    assert.ok(order.qcRevisions[0].previousData);
+    if (task !== "sample") h.save(task);
+    order = h.api().orders[0];
+    assert.equal(order.stage, "sample-progress", target);
+    h.api().advanceOrder(order.id, {}, { pic: "PIC", deadline: "", sampleNumber: "SAMPLE", notes: "After" });
+    assert.equal(h.api().orders[0].stage, "quality-control");
+  }
+});
+
+test("QC can reopen Rubber and Tooling together without releasing the project early", () => {
+  for (const sequence of [["rubber", "tooling"], ["tooling", "rubber"]]) {
+    const h = workflowHarness();
+    h.start(["tooling", "rubber"]);
+    h.save("tooling"); h.save("rubber"); h.save("mi");
+    h.api().advanceOrder("parallel-project", {}, { pic: "PIC", deadline: "", sampleNumber: "SAMPLE", notes: "Before" });
+    let order = h.api().orders[0];
+    assert.equal(h.api().returnQcRevision(order.id, ["rubber-order-setting", "tooling-progress"], "Fix both", order.updatedAt), "");
+    order = h.api().orders[0];
+    assert.deepEqual(order.qcRevisions.map((item) => item.label), ["Order Tooling", "Order Rubber"]);
+    assert.equal(order.qcRevisions[0].previousData.remark, "tooling latest input");
+    assert.equal(order.qcRevisions[1].previousData.remark, "rubber latest input");
+    assert.equal(h.queue.convertingRequirementEditError(order, "tooling"), "");
+    assert.equal(h.queue.convertingRequirementEditError(order, "rubber"), "");
+    assert.equal(h.save(sequence[0]), "");
+    assert.notEqual(h.api().orders[0].stage, "sample-progress");
+    assert.equal(h.save(sequence[1]), "");
+    order = h.api().orders[0];
+    assert.equal(order.stage, "sample-progress");
+    h.api().advanceOrder(order.id, {}, { pic: "PIC", deadline: "", sampleNumber: "SAMPLE", notes: "After" });
+    order = h.api().orders[0];
+    assert.equal(order.stage, "quality-control");
+    assert.equal(order.qcRevisionTargets, undefined);
+    assert.equal(order.qcRevisions.length, 2);
+  }
+});
+
+test("Sample Decision sends multiple selected Converting steps back and retains the decision history", () => {
+  const h = workflowHarness();
+  h.start(["tooling", "rubber"]);
+  h.save("tooling"); h.save("rubber"); h.save("mi");
+  h.api().advanceOrder("parallel-project", {}, { pic: "PIC", deadline: "", sampleNumber: "SAMPLE", notes: "Before" });
+  h.api().advanceOrder("parallel-project");
+  h.api().advanceOrder("parallel-project");
+  h.api().submitSample("parallel-project", "2026-10-30");
+  let order = h.api().orders[0];
+  assert.equal(order.stage, "sample-completed");
+  assert.match(h.api().returnSampleRevision(order.id, [], "", order.updatedAt), /destination/i);
+  assert.match(h.api().returnSampleRevision(order.id, ["rubber-order-setting"], "", "stale"), /changed/i);
+  h.failWrites(true);
+  assert.match(h.api().returnSampleRevision(order.id, ["rubber-order-setting"], "", order.updatedAt), /could not be saved/i);
+  assert.equal(h.api().orders[0].stage, "sample-completed");
+  h.failWrites(false);
+  assert.equal(h.api().returnSampleRevision(order.id, ["rubber-order-setting", "tooling-progress"], "Fix both", order.updatedAt), "");
+  order = h.api().orders[0];
+  assert.equal(order.stage, "tooling-progress");
+  assert.deepEqual(order.qcRevisions.map((item) => item.source), ["sample-decision", "sample-decision"]);
+  assert.equal(order.processHistory.at(-1).process, "sample_decision");
+  assert.equal(order.processHistory.at(-1).status, "revision");
+  assert.match(order.processHistory.at(-1).changeSummary, /Order Tooling, Order Rubber/);
+  assert.equal(h.save("rubber"), "");
+  assert.notEqual(h.api().orders[0].stage, "sample-progress");
+  assert.equal(h.save("tooling"), "");
+  assert.equal(h.api().orders[0].stage, "sample-progress");
+  h.api().advanceOrder(order.id, {}, { pic: "PIC", deadline: "", sampleNumber: "SAMPLE", notes: "After" });
+  assert.equal(h.api().orders[0].stage, "quality-control");
+  assert.equal(h.api().orders[0].qcRevisions[0].previousData.remark, "tooling latest input");
+});
 
 test("history follows the logged-in user across account changes without rewriting earlier events", () => {
   const h = workflowHarness();
@@ -155,7 +392,7 @@ test("Offset Dimensions match Converting, retain all values, and keep Weight opt
   assert.deepEqual(offsetDimensions.map((field) => [field.key, field.label, field.type]), convertingDimensions.map((field) => [field.key, field.label, field.type]));
   assert.deepEqual(offsetDimensions.map((field) => field.key), ["width", "length", "dieCutSht", "iSizeL", "iSizeW", "iSizeH", "weight", "fgWeight"]);
   assert.equal(offsetDimensions.find((field) => field.key === "weight").required, false);
-  assert.equal(convertingDimensions.find((field) => field.key === "weight").required, true);
+  assert.equal(convertingDimensions.find((field) => field.key === "weight").required, false);
 
   h.api().addProject(values);
   const created = h.api().orders[0];
@@ -168,6 +405,31 @@ test("Offset Dimensions match Converting, retain all values, and keep Weight opt
   const saved = h.api().orders[0];
   assert.equal(saved.mainData.iSizeH, "85");
   assert.equal(saved.mainData.fgWeight, "0.48");
+});
+
+test("Converting saves without Weight and keeps Finishing separate in Printing & Colour", () => {
+  const h = workflowHarness();
+  const config = h.load(path.resolve(__dirname, "../src/app/orders/components/project-form-config.ts"));
+  const draft = config.createEmptyProjectFormDraft();
+  draft.preparationType = "converting";
+  draft.convertingRoute = "by_design";
+  Object.assign(draft.mainData, { component: "Box", custName: "Customer", weight: "", printing: "No", finishing: "Glossy" });
+
+  const sections = config.getProjectFormConfig(draft);
+  const printing = sections.find((section) => section.id === "printing-colour").fields;
+  const production = sections.find((section) => section.id === "production-finishing").fields;
+  assert.equal(printing.filter((field) => field.key === "finishing").length, 1);
+  assert.ok(printing.some((field) => field.key === "printing"));
+  assert.ok(!production.some((field) => field.key === "finishing"));
+  assert.equal(config.isFieldRequired(sections.find((section) => section.id === "dimensions").fields.find((field) => field.key === "weight"), draft), false);
+
+  h.api().addProject(draft);
+  assert.equal(h.api().orders[0].mainData.weight, "");
+  assert.equal(h.api().orders[0].mainData.finishing, "Glossy");
+  assert.equal(h.api().orders[0].mainData.printing, "No");
+
+  const offset = { ...draft, preparationType: "offset" };
+  assert.ok(!config.getProjectFormConfig(offset).find((section) => section.id === "printing-colour").fields.some((field) => field.key === "finishing"));
 });
 
 test("new Sample Numbers use a monthly YYMMNNN sequence without changing stored numbers", () => {

@@ -1,3 +1,4 @@
+import { offsetPrintingFields, waitingOffsetPrinting } from "@/lib/offset-printing";
 import { ProjectInformation } from "./project-information";
 import type { Order } from "@/types/order";
 import { MaterialRequestRecordDetails } from "./material-request-details";
@@ -69,7 +70,10 @@ export function OffsetPrepressDetails({ order, showMaterialRequest = false, show
     </section> : null}
     {showPress ? <section className="requirement-detail-section" aria-label="Press / Printing - Latest Input">
       <h3>Press / Printing - Latest Input</h3>
-      {latestPress ? <DetailGrid fields={[
+      {order.offsetPrinting ? <DetailGrid fields={[
+        ...offsetPrintingFields.map(([key, label]): [string, string] => [label, order.offsetPrinting?.statuses[key] ?? waitingOffsetPrinting()[key]]),
+        ["Process Notes", order.offsetPrinting.notes], ["Recorded At", order.offsetPrinting.recordedAt], ["Updated By", order.offsetPrinting.updatedBy],
+      ]} /> : latestPress ? <DetailGrid fields={[
         ["PIC", latestPress.pic], ["Target Completion Date", latestPress.deadline],
         ["Process Notes", latestPress.remark], ["Recorded At", latestPress.date], ["Updated By", latestPress.user],
       ]} /> : <div className="material-details-empty" role="status"><p>No press / printing input has been recorded.</p></div>}

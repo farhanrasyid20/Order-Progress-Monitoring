@@ -4,7 +4,7 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 import { useWorkflowOrders } from "@/components/workflow/workflow-provider";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
-import { preparationOrderFormStatus } from "@/lib/offset-preparation-status";
+import { toolingFormStatus } from "@/lib/offset-preparation-status";
 import { offsetPreparationSnapshot, validateOffsetToolingValues } from "@/lib/offset-readiness";
 import { OffsetToolingErrorDialog, ToolingDateFields, ToolingStatusField } from "./offset-tooling-management-modals";
 import type { OffsetToolingMachine, OffsetToolingPriority, OffsetToolingRecord, OffsetToolingValues, Order } from "@/types/order";
@@ -29,7 +29,7 @@ export function OffsetToolingModal({ order, onClose, tooling, mode = "edit", dra
   const savedDetails = draftValues ?? saved;
   const [snapshot] = useState(() => offsetPreparationSnapshot(order, "tooling"));
   const [saveError, setSaveError] = useState("");
-  const [status, setStatus] = useState<OffsetToolingValues["status"] | "">(() => preparationOrderFormStatus(draftValues?.status ?? saved?.status));
+  const [status, setStatus] = useState<OffsetToolingValues["status"] | "">(() => toolingFormStatus(draftValues?.status ?? saved?.status));
   const [values, setValues] = useState<Omit<OffsetToolingValues, "status">>({
     mcNo: draftValues?.mcNo ?? saved?.mcNo ?? order.mainData.mcNo ?? order.no,
     grammage: draftValues?.grammage ?? saved?.grammage ?? order.mainData.grammage ?? "",
@@ -95,13 +95,13 @@ export function OffsetToolingModal({ order, onClose, tooling, mode = "edit", dra
           <label className="modal-field"><span>Description</span><input value={component} disabled /></label>
           <label className="modal-field"><span>Material</span><input value={material} disabled /></label>
           <label className="modal-field"><span>Imposition / UP</span><input value={order.mainData.imposition ?? ""} disabled /></label>
-          <label className="modal-field"><span>Gramatur</span><select value={values.grammage} onChange={(event) => update("grammage", event.target.value)}><option value="">Select grammage...</option>{grammageOptions.map((option) => <option key={option} value={option}>{option}</option>)}</select></label>
-          <label className="modal-field"><span>Priority</span><select value={values.priority} onChange={(event) => update("priority", event.target.value as OffsetToolingPriority | "")}><option value="">Select priority...</option>{priorityOptions.map((option) => <option key={option} value={option}>{option}</option>)}</select></label>
+          <label className="modal-field"><span>Gramatur</span>{mode === "create" ? <input value={order.mainData.grammage ?? ""} readOnly /> : <select value={values.grammage} onChange={(event) => update("grammage", event.target.value)}><option value="">Select grammage...</option>{grammageOptions.map((option) => <option key={option} value={option}>{option}</option>)}</select>}</label>
+          {mode === "edit" ? <label className="modal-field"><span>Priority</span><select value={values.priority} onChange={(event) => update("priority", event.target.value as OffsetToolingPriority | "")}><option value="">Select priority...</option>{priorityOptions.map((option) => <option key={option} value={option}>{option}</option>)}</select></label> : null}
           <label className="modal-field"><span>PIC</span><input value={order.pic === "-" ? "" : order.pic} disabled /></label>
           <label className="modal-field"><span>Machine</span><select value={values.machine} onChange={(event) => update("machine", event.target.value as OffsetToolingMachine | "")}><option value="">Select machine...</option>{machineOptions.map((option) => <option key={option} value={option}>{option}</option>)}</select></label>
-          <ToolingStatusField value={status} onChange={setStatus} />
-          <ToolingDateFields values={values} saved={savedDetails} required={!savedDetails} onChange={update} />
-          <label className="modal-field"><span>Received Date</span><input type="date" value={values.receivedDate} onChange={(event) => update("receivedDate", event.target.value)} /></label>
+          <ToolingStatusField value={status} onChange={(next) => { setStatus(next); if (next === "ready") setValues((current) => ({ ...current, orderDate: "", expectedDate: "", receivedDate: "" })); }} />
+          <ToolingDateFields values={values} saved={savedDetails} required={!savedDetails && status !== "ready"} disabled={status === "ready"} onChange={update} />
+          <label className="modal-field"><span>Received Date</span><input type="date" value={values.receivedDate} disabled={status === "ready"} onChange={(event) => update("receivedDate", event.target.value)} /></label>
           <label className="modal-field"><span>Supplier</span><input value={values.supplier} onChange={(event) => update("supplier", event.target.value)} /></label>
           <label className="modal-field"><span>Invoice Number</span><input value={values.invoiceNumber} onChange={(event) => update("invoiceNumber", event.target.value)} /></label>
           <label className="modal-field"><span>Price</span><input value={values.price} onChange={(event) => update("price", event.target.value)} /></label>

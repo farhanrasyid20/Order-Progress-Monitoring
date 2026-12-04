@@ -5,8 +5,8 @@ import { WorkflowStageView } from "@/components/workflow/workflow-stage-view";
 import { Button } from "@/components/ui/button";
 import type { IconName } from "@/components/ui/icon";
 import type { WorkflowStage } from "@/types/order";
-import { hasCurrentOffsetCompletion, offsetToolingEditAccess } from "@/lib/offset-readiness";
-import { hasValidOffsetVarnishCompletion } from "@/lib/offset-preparation";
+import { canEditOffsetPrinting, hasCurrentOffsetCompletion, offsetToolingEditAccess } from "@/lib/offset-readiness";
+import { canEditOffsetVarnish, hasValidOffsetVarnishCompletion } from "@/lib/offset-preparation";
 import { OffsetStageModal } from "./offset-stage-modal";
 import { OffsetPrepressModal } from "./offset-prepress-modal";
 import { OffsetToolingAddModal, OffsetToolingEditModal, OffsetPreparationLockedDialog } from "./offset-tooling-management-modals";
@@ -66,8 +66,12 @@ export function OffsetStageView({
           : stage === "offset-varnish"
             ? hasValidOffsetVarnishCompletion(order)
               ? <OffsetCompletedPreparationDialog onClose={onClose} />
-              : <OffsetVarnishModal order={order} onClose={onClose} onSaved={onPreparationSaved} />
-            : <OffsetStageModal order={order} onClose={onClose} title={title} nextLabel={nextLabel} />
+              : canEditOffsetVarnish(order)
+                ? <OffsetVarnishModal order={order} onClose={onClose} onSaved={onPreparationSaved} />
+                : <OffsetPreparationLockedDialog reason="Block / Spot Varnish is unavailable for editing because its preparation is not active or its submitted plan is incomplete." onClose={onClose} />
+            : canEditOffsetPrinting(order)
+              ? <OffsetStageModal order={order} onClose={onClose} title={title} nextLabel={nextLabel} />
+              : <OffsetPreparationLockedDialog reason="Press / Printing cannot be edited until all required preparations are complete, or after the project has continued to QC." onClose={onClose} />
       )}
     />
     {isAddToolingOpen ? <OffsetToolingAddModal onClose={() => setIsAddToolingOpen(false)} /> : null}

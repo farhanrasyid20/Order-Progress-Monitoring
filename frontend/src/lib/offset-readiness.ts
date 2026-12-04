@@ -16,7 +16,7 @@ import {
   isActiveOffsetPreparation,
   isCurrentOffsetCompletion,
 } from "./offset-preparation";
-import { isOffsetPreparationStatus, normalizePreparationOrderStatus } from "./offset-preparation-status";
+import { isToolingStatus, normalizePreparationOrderStatus } from "./offset-preparation-status";
 import { englishOffsetLabel } from "./offset-labels";
 
 export type OffsetCompletionStep = Exclude<OffsetPreparationStep, "varnish">;
@@ -27,7 +27,7 @@ const toolingDetailFields = [
   "receivedDate", "supplier", "invoiceNumber", "price",
 ] as const;
 const toolingReceiptFields = ["receivedDate", "supplier", "invoiceNumber", "price"] as const;
-const toolingSpecificationFields = ["mcNo", "grammage", "priority", "machine"] as const;
+const toolingSpecificationFields = ["mcNo", "grammage", "machine"] as const;
 
 export const offsetToolingGrammageOptions = [60, 70, 80, 100, 120, 150, 175, 210, 230, 260, 300, 310, 400].map((value) => `${value} gsm`);
 export const offsetToolingPriorityOptions: readonly OffsetToolingPriority[] = ["Low", "Medium", "Hard"];
@@ -118,7 +118,7 @@ export function validateOffsetMaterialValues(values: MaterialRequestValues, acti
 }
 
 export function isOffsetToolingReady(values: { status: string }) {
-  return values.status === "received";
+  return values.status === "received" || values.status === "ready";
 }
 
 type ToolingValidationValues = Omit<OffsetToolingValues, "status"> & { status: string };
@@ -126,7 +126,7 @@ type ToolingAction = OffsetPreparationSaveAction | "add";
 type SavedToolingSpecifications = Pick<OffsetToolingValues, "grammage" | "priority" | "machine">;
 
 function validateOffsetToolingFields(values: ToolingValidationValues, action: ToolingAction, existingCompletion = false, saved?: SavedToolingSpecifications) {
-  if (!isOffsetPreparationStatus(values.status)) return "Select a Tooling Status.";
+  if (!isToolingStatus(values.status)) return "Select a Tooling Status.";
   if (![...toolingDetailFields, "remark" as const].every((field) => typeof values[field] === "string")) {
     return "Enter valid Tooling details.";
   }
@@ -141,7 +141,8 @@ function validateOffsetToolingFields(values: ToolingValidationValues, action: To
     if (values.orderDate && expectedDate && expectedDate < values.orderDate) {
       return "Expected Date must be on or after Order Date.";
     }
-    if (action !== "draft" && (!values.orderDate || !expectedDate)) {
+    if (values.status === "ready" && (values.orderDate || expectedDate || values.receivedDate)) return "Dates must be empty when Tooling is Ready.";
+    if (action !== "draft" && values.status !== "ready" && (!values.orderDate || !expectedDate)) {
       return "Order Date and Expected Date are required.";
     }
     if ((values.priority && values.priority !== saved?.priority && !offsetToolingPriorityOptions.includes(values.priority)) ||
@@ -154,13 +155,13 @@ function validateOffsetToolingFields(values: ToolingValidationValues, action: To
     if (normalizeOffsetToolingPrice(values.price) === null) return "Enter a valid Tooling Price, for example 21000000, 21.000.000, or Rp21.000.000.";
   }
   if (action !== "continue") return "";
-  if (!isOffsetToolingReady(values)) return "Tooling Status must be Received to continue.";
-  if (!toolingReceiptFields.every((field) => values[field].trim())) {
+  if (!isOffsetToolingReady(values)) return "Tooling Status must be Received or Ready to continue.";
+  if (values.status !== "ready" && !toolingReceiptFields.every((field) => values[field].trim())) {
     return "Complete Received Date, Supplier, Invoice Number, and Price for Received Tooling.";
   }
   // Historical fingerprints remain valid under the rules in effect when saved.
   if (!existingCompletion && !toolingSpecificationFields.every((field) => values[field].trim())) {
-    return "Complete MC No. / Code, Gramatur, Priority, and Machine for Received Tooling.";
+    return "Complete MC No. / Code, Gramatur, and Machine for Tooling.";
   }
   return "";
 }
@@ -342,7 +343,8 @@ export function hasCurrentOffsetCompletion(order: Order, step: OffsetCompletionS
 
 export function canEditOffsetPrinting(order: Order) {
   return order.stage === "offset-press" && evaluateOffsetReadiness(order).ready &&
-    !order.processHistory.some((event) => event.stage === "offset-press" && event.process === "handoff_details_updated");
+    order.processHistory.findLastIndex((event) => event.stage === "offset-press" && event.process === "handoff_details_updated") <
+      Math.max(0, order.processHistory.findLastIndex((event) => event.process === "qc_revision" || (event.process === "sample_decision" && event.status === "revision")));
 }
 
 export function isOffsetPrintingHandoff(event: Order["processHistory"][number] | undefined, legacyPrintingStage = false) {

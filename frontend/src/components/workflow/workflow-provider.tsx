@@ -12,11 +12,14 @@ import {
 } from "react";
 import { matchesOrder } from "@/lib/requirement-branches";
 import { canCancelProject } from "@/lib/active-project";
+import { offsetPrintingDone, validOffsetPrintingStatuses, waitingOffsetPrinting } from "@/lib/offset-printing";
+import { qcRevisionPreviousData, qcRevisionTargets } from "@/lib/qc-revision";
+import { validateSampleAttachment } from "@/lib/sample-attachment";
 import { orders as initialOrders } from "@/data/orders";
 import { canUpdateDrawingStatus } from "@/lib/permissions";
 import { drawingStatusOptions, getDrawingStatus } from "@/lib/drawing-status";
 import { canAddRepeatRequirement, convertingRequirementCanContinue, convertingRequirementEditError, convertingRequirementSnapshot, hasConvertingRequirementCompletion, validateConvertingRequirement, isParallelPreparationPending, isParallelPreparationComplete, isInRequirementQueue, materialRequestQueueEntries } from "@/lib/requirement-queue";
-import { defaultOffsetPreparationStatus, isOffsetPreparationStatus, normalizePreparationOrderStatus } from "@/lib/offset-preparation-status";
+import { defaultOffsetPreparationStatus, isToolingStatus, normalizePreparationOrderStatus } from "@/lib/offset-preparation-status";
 import {
   appendOffsetPreparationRecords,
   canEditOffsetVarnish,
@@ -67,6 +70,7 @@ import type {
   DrawingSubmission,
   MaterialRequestValues,
   SampleProgressValues,
+  SampleAttachmentInput,
   Order,
   OrderFormValues,
   OrderStatusTone,
@@ -79,6 +83,7 @@ import type {
   OffsetPreparationSaveAction,
   OffsetPreparationSubmission,
   OffsetToolingValues,
+  OffsetPrintingStatuses,
   ManualOffsetToolingValues,
   ManualOffsetToolingRecord,
   ProjectCurrentStage,
@@ -310,7 +315,8 @@ export type WorkflowOrdersContextValue = {
   saveOffsetMaterial: OffsetPreparationSave<MaterialRequestValues>;
   /** Saves only the submitted Varnish monitoring branch; it never advances the project. */
   saveOffsetVarnish: OffsetPreparationSave<OffsetVarnishValues>;
-  completeOffsetPrinting: (projectId: string, notes: string, expectedUpdatedAt: string) => string;
+  completeOffsetPrinting: (projectId: string, notes: string, expectedUpdatedAt: string, statuses: OffsetPrintingStatuses) => string;
+  saveOffsetPrinting: (projectId: string, notes: string, expectedUpdatedAt: string, statuses: OffsetPrintingStatuses) => string;
   /** Saves only the Offset parallel-preparation plan; it never moves a workflow stage. */
   saveOffsetPreparationPlan: (projectId: string, values: OffsetPreparationPlanValues, expectedSnapshot: string) => Order | string;
   /** Submits all selected branches together and opens the MI queue. */
@@ -320,7 +326,10 @@ export type WorkflowOrdersContextValue = {
   updateOffsetTooling: (orderNo: string, toolingId: string, values: OffsetToolingValues, snapshot?: string) => string;
   createManualOffsetTooling: (values: ManualOffsetToolingValues) => void;
   updateManualOffsetTooling: (toolingId: string, values: ManualOffsetToolingValues) => void;
-  completeSampleDecision: (orderNo: string, decision: "approve" | "revision" | "cancel", pic: string, notes: string) => void;
+  completeSampleDecision: (orderNo: string, decision: "approve" | "revision" | "cancel", pic: string, notes: string, attachment?: SampleAttachmentInput, expectedUpdatedAt?: string) => string;
+  returnQcRevision: (projectId: string, targets: WorkflowStage | readonly WorkflowStage[], notes: string, expectedUpdatedAt: string) => string;
+  returnSampleRevision: (projectId: string, targets: WorkflowStage | readonly WorkflowStage[], notes: string, expectedUpdatedAt: string, attachment?: SampleAttachmentInput) => string;
+  addArchivedSampleAttachment: (projectId: string, attachment: SampleAttachmentInput, expectedUpdatedAt: string) => string;
   submitSample: (orderNo: string, submittedDate: string) => void;
   advanceOrder: (orderNo: string, values?: Partial<OrderFormValues>, sample?: SampleProgressValues) => void;
   moveOrderToStage: (
@@ -643,7 +652,7 @@ function nextStageForOrder(order: Order): WorkflowStage | undefined {
 }
 
 function isReadyToContinueRequirement(status: RequirementUpdateValues["status"]) {
-  return status === "received" || status === "available";
+  return status === "received" || status === "available" || status === "ready";
 }
 
 function nextSpkNumber(order: Order) {
@@ -929,7 +938,7 @@ function moveToStageWithActor(
       !evaluateOffsetReadiness(order).ready)) return order;
   if (isOffset && stage === "quality-control") {
     const handoff = order.processHistory.at(-1);
-    if (order.stage !== "offset-press" || !evaluateOffsetReadiness(order).ready || !isOffsetPrintingHandoff(handoff) ||
+    if (order.stage !== "offset-press" || !evaluateOffsetReadiness(order).ready || !offsetPrintingDone(order.offsetPrinting?.statuses) || !isOffsetPrintingHandoff(handoff) ||
         handoff?.date !== options.timestamp || handoff?.user !== options.actor) return order;
   }
 
@@ -959,6 +968,7 @@ function moveToStageWithActor(
     tone,
     stage,
     offsetSpks,
+    ...(stage === "offset-press" ? { offsetPrinting: { statuses: waitingOffsetPrinting(), notes: "", recordedAt: updatedAt, updatedBy: options.actor } } : {}),
     workflow: {
       ...order.workflow,
       currentStage: currentStageForQueue(stage),
@@ -966,6 +976,7 @@ function moveToStageWithActor(
       currentStatus: currentStatusForQueue(stage, status),
       progress: details.progress,
     },
+    ...(stage === "quality-control" ? { qcRevisionTarget: undefined, qcRevisionTargets: undefined } : {}),
     processHistory: [
       ...order.processHistory,
       {
@@ -984,7 +995,9 @@ function moveToStageWithActor(
 
 /** Only successful preparation actions can call this transition. */
 function routeReadyOffsetToPrinting(order: Order, timestamp: string) {
-  if (order.processHistory.some((entry) => entry.process === printingRouteProcess)) return order;
+  const lastRoute = order.processHistory.findLastIndex((entry) => entry.process === printingRouteProcess);
+  const lastRevision = order.processHistory.findLastIndex((entry) => entry.process === "qc_revision" || (entry.process === "sample_decision" && entry.status === "revision"));
+  if (lastRoute >= 0 && lastRoute > lastRevision) return order;
   return moveToStageWithActor(order, "offset-press", {
     actor: "System",
     timestamp,
@@ -1374,7 +1387,7 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
       values: StandaloneRequirementOrderValues,
       continueWorkflow: boolean,
     ) => {
-      const error = validateConvertingRequirement(values.requirement, continueWorkflow);
+      const error = validateConvertingRequirement(values.requirement, continueWorkflow, kind);
       if (error) return error;
       if (!values.customer.trim() || !values.product.trim()) return "Customer and Product / Component are required.";
       return commitOrders((currentOrders) => {
@@ -1460,6 +1473,14 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
     (orderNo: string, values: PreparationWorkflowUpdate) => {
       return commitOrders((currentOrders) => {
         const project = currentOrders.find((order) => matchesOrder(order, orderNo));
+        if (values.toolingRequirement?.status === "ready") {
+          const validationError = validateConvertingRequirement(values.toolingRequirement, false, "tooling");
+          if (validationError) return validationError;
+        }
+        if (values.rubberRequirement?.status === "ready") {
+          const validationError = validateConvertingRequirement(values.rubberRequirement, false, "rubber");
+          if (validationError) return validationError;
+        }
         if (project?.workflow.preparationType === "converting") {
           if (hasConvertingRequirementCompletion(project, "tooling") || hasConvertingRequirementCompletion(project, "rubber")) {
             return "The preparation plan contains a completed order and cannot be updated.";
@@ -1537,7 +1558,7 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
         const error = convertingRequirementEditError(target, kind);
         if (error) return error;
         if (snapshot !== undefined && convertingRequirementSnapshot(target, kind) !== snapshot) return "This order changed. Reopen Details and try again.";
-        const validationError = validateConvertingRequirement(values, false);
+        const validationError = validateConvertingRequirement(values, false, kind);
         if (validationError) return validationError;
         return currentOrders.map((order) => {
           if (order.id !== target.id) return order;
@@ -1561,7 +1582,7 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
           const forwarded = kind === "tooling" ? order.workflow.toolingForwarded : order.workflow.rubberForwarded;
           if (!forwarded && isParallelPreparationPending(order)) {
             const readyKey = kind === "tooling" ? "toolingReady" : "rubberReady";
-            updatedOrder.workflow = { ...updatedOrder.workflow, [readyKey]: values.status === "received" };
+            updatedOrder.workflow = { ...updatedOrder.workflow, [readyKey]: isReadyToContinueRequirement(values.status) };
           }
 
           return appendHistory(updatedOrder, {
@@ -1802,7 +1823,7 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
       } else if (editError) return editError;
       if (snapshot !== undefined && convertingRequirementSnapshot(order, kind) !== snapshot) return "This order changed. Reopen the form and try again.";
       if (continueWorkflow && !convertingRequirementCanContinue(order)) return "This order cannot continue while drawing review is pending.";
-      const error = validateConvertingRequirement(values, continueWorkflow);
+      const error = validateConvertingRequirement(values, continueWorkflow, kind);
       if (error) return error;
 
       // A later order must not reset or re-run the handoff of an earlier order.
@@ -1826,7 +1847,7 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
 
       let next = updated;
       if (isParallel) {
-        const prepared = { ...updated, workflow: { ...updated.workflow, [readyKey]: values.status === "received", [forwardedKey]: continueWorkflow } };
+        const prepared = { ...updated, workflow: { ...updated.workflow, [readyKey]: isReadyToContinueRequirement(values.status), [forwardedKey]: continueWorkflow } };
         next = continueWorkflow && isParallelPreparationComplete(prepared) ? moveToStage(prepared, "sample-progress") : prepared;
       } else if (continuesInitial && !isDrawingReviewPendingStage(order.stage)) {
         if (continueWorkflow) {
@@ -2050,19 +2071,20 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
   const saveOffsetTooling = useCallback<OffsetPreparationSave<OffsetToolingValues>>(
     (projectId, values, action, snapshot) => {
       const status = values.status;
-      if (!isOffsetPreparationStatus(status)) return "Select a Tooling Status.";
+      if (!isToolingStatus(status)) return "Select a Tooling Status.";
       return saveOffsetStep(
         projectId, "tooling", action, snapshot, "", isOffsetToolingReady(values),
         (order) => {
           const record = activeOffsetTooling(order)!;
+          const revising = order.qcRevisionTarget === "offset-plate" || Boolean(order.qcRevisionTargets?.includes("offset-plate"));
           const input = {
             ...values,
-            mcNo: record.mcNo?.trim() ? record.mcNo : values.mcNo,
-            grammage: record.grammage?.trim() ? record.grammage : values.grammage,
-            priority: record.priority || values.priority,
-            machine: record.machine || values.machine,
-            orderDate: record.orderDate || values.orderDate,
-            expectedDate: record.expectedDate || values.expectedDate,
+            mcNo: !revising && record.mcNo?.trim() ? record.mcNo : values.mcNo,
+            grammage: !revising && record.grammage?.trim() ? record.grammage : values.grammage,
+            priority: !revising && record.priority ? record.priority : values.priority,
+            machine: !revising && record.machine ? record.machine : values.machine,
+            orderDate: values.status !== "ready" && !revising && record.orderDate ? record.orderDate : values.orderDate,
+            expectedDate: values.status !== "ready" && !revising && record.expectedDate ? record.expectedDate : values.expectedDate,
           };
           const error = validateOffsetToolingValues(input, action, record);
           if (error) return error;
@@ -2126,7 +2148,7 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
     [commitOffsetPreparation, currentUserName],
   );
 
-  const completeOffsetPrinting = useCallback((projectId: string, notes: string, expectedUpdatedAt: string) => {
+  const savePrinting = useCallback((projectId: string, notes: string, expectedUpdatedAt: string, statuses: OffsetPrintingStatuses, complete: boolean) => {
     if (typeof notes !== "string") return "Enter valid Process Notes.";
     return offsetPreparationError(commitOffsetPreparation(projectId, "Press / Printing", (order, timestamp) => {
       if (order.stage === "offset-press" && !evaluateOffsetReadiness(order).ready) {
@@ -2134,8 +2156,12 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
       }
       if (!canEditOffsetPrinting(order)) return "Press / Printing cannot be edited at this stage.";
       if (order.updatedAt !== expectedUpdatedAt) return "Printing data changed. Reopen the editor and try again.";
+      if (!validOffsetPrintingStatuses(statuses)) return "Select Waiting or Done for each process.";
+      if (complete && !offsetPrintingDone(statuses)) return "Printing, Glue, Finishing, and Diecut must all be Done before continuing to QC.";
+      const printing = { statuses: { ...statuses }, notes: notes.trim(), recordedAt: timestamp, updatedBy: currentUserName };
+      if (!complete) return { ...order, offsetPrinting: printing, updatedAt: timestamp };
       const values = { description: notes.trim() };
-      const handedOff = appendHistory(applyOffsetHandoffValues(order, values), {
+      const handedOff = appendHistory(applyOffsetHandoffValues({ ...order, offsetPrinting: printing }, values), {
         process: "handoff_details_updated", stage: "offset-press", status: "updated", user: currentUserName,
         pic: order.pic, deadline: order.deadline, changeSummary: "Task handoff details updated.", remark: values.description,
       }, timestamp);
@@ -2143,6 +2169,9 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
       return qc === handedOff ? "Press / Printing completion could not be verified." : qc;
     }));
   }, [commitOffsetPreparation, currentUserName]);
+
+  const completeOffsetPrinting = useCallback((projectId: string, notes: string, expectedUpdatedAt: string, statuses: OffsetPrintingStatuses) => savePrinting(projectId, notes, expectedUpdatedAt, statuses, true), [savePrinting]);
+  const saveOffsetPrinting = useCallback((projectId: string, notes: string, expectedUpdatedAt: string, statuses: OffsetPrintingStatuses) => savePrinting(projectId, notes, expectedUpdatedAt, statuses, false), [savePrinting]);
 
   const saveOffsetPreparationPlan = useCallback(
     (projectId: string, values: OffsetPreparationPlanValues, expectedSnapshot: string) => {
@@ -2156,8 +2185,8 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
         const savedDraft = existing?.tooling?.draft;
         let planValues = values;
         if (tooling && draft && JSON.stringify(draft) !== JSON.stringify(savedDraft)) {
-          if ((savedDraft?.orderDate && draft.orderDate !== savedDraft.orderDate) ||
-              (savedDraft?.expectedDate && draft.expectedDate !== savedDraft.expectedDate)) return "Saved Tooling dates cannot be changed.";
+          if (draft.status !== "ready" && ((savedDraft?.orderDate && draft.orderDate !== savedDraft.orderDate) ||
+              (savedDraft?.expectedDate && draft.expectedDate !== savedDraft.expectedDate))) return "Saved Tooling dates cannot be changed.";
           const validationError = validateOffsetToolingValues(draft, savedDraft ? "draft" : "add", savedDraft);
           if (validationError) return validationError;
           planValues = { ...values, tooling: { ...tooling, draft: { ...draft, price: normalizeOffsetToolingPrice(draft.price)! } } };
@@ -2189,7 +2218,7 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
         if (!canChangeOffsetPreparationPlan(order)) return "This preparation plan can no longer be changed.";
         if (offsetPlanSnapshot(order) !== expectedSnapshot) return "Preparation plan changed. Reopen Details and try again.";
         const savedDraft = order.offsetPreparationPlan?.tooling?.draft;
-        if (values.rows.includes("tooling") && (
+        if (values.rows.includes("tooling") && values.toolingDraft?.status !== "ready" && (
           (savedDraft?.orderDate && values.toolingDraft?.orderDate !== savedDraft.orderDate) ||
           (savedDraft?.expectedDate && values.toolingDraft?.expectedDate !== savedDraft.expectedDate)
         )) return "Saved Tooling dates cannot be changed.";
@@ -2292,7 +2321,7 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
 
   const createManualOffsetTooling = useCallback((values: ManualOffsetToolingValues) => {
     const status = values.status;
-    if (!isOffsetPreparationStatus(status)) return;
+    if (!isToolingStatus(status) || validateOffsetToolingValues(values, "draft")) return;
     commitManualTooling((current) => [
       ...current,
       {
@@ -2307,7 +2336,7 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
 
   const updateManualOffsetTooling = useCallback((toolingId: string, values: ManualOffsetToolingValues) => {
     const status = values.status;
-    if (!isOffsetPreparationStatus(status)) return;
+    if (!isToolingStatus(status) || validateOffsetToolingValues(values, "draft")) return;
     const existing = latestManualTooling.current.find((record) => record.id === toolingId);
     if (!existing) return;
     const received = !existing.receivedDate && values.receivedDate;
@@ -2373,21 +2402,101 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
     [currentUserName, moveToStage, setOrders],
   );
 
-  const completeSampleDecision = useCallback((orderNo: string, decision: "approve" | "revision" | "cancel", pic: string, notes: string) => {
-    setOrders((current) => current.map((order) => {
-      if (!matchesOrder(order, orderNo) || order.stage !== "sample-completed" || order.workflow.currentStatus === "cancelled") return order;
-      const updated = appendHistory({ ...order, pic }, {
+  const attachSampleFile = useCallback((order: Order, attachment: SampleAttachmentInput | undefined, timestamp: string): Order | string => {
+    if (!attachment) return order;
+    if (!["design", "superadmin"].includes(currentUserRole)) return "Only Design and Superadmin can upload the sample file.";
+    if (order.sampleAttachment) return "This project already has a sample file.";
+    const error = validateSampleAttachment(attachment);
+    if (error) return error;
+    return appendHistory({ ...order, sampleAttachment: { ...attachment, name: attachment.name.trim(), uploadedAt: timestamp, uploadedBy: currentUserName } }, {
+      process: "sample_attachment_uploaded", stage: order.stage, status: "uploaded", user: currentUserName,
+      changeSummary: "Sample file uploaded.", remark: attachment.name.trim(),
+    }, timestamp);
+  }, [currentUserName, currentUserRole]);
+
+  const returnRevision = useCallback((projectId: string, targets: WorkflowStage | readonly WorkflowStage[], notes: string, expectedUpdatedAt: string, source: "qc" | "sample-decision", attachment?: SampleAttachmentInput) => {
+    if (!["superadmin", "qc", "design"].includes(currentUserRole)) return "You cannot request a revision.";
+    return commitOrders((current) => {
+      const order = current.find((item) => item.id === projectId);
+      const expectedStage = source === "qc" ? "quality-control" : "sample-completed";
+      if (!order || order.stage !== expectedStage || ["cancelled", "completed"].includes(order.workflow.currentStatus)) return "This project is no longer available for revision.";
+      if (order.updatedAt !== expectedUpdatedAt) return "Project data changed. Reopen the form and try again.";
+      const requested: readonly WorkflowStage[] = typeof targets === "string" ? [targets] : targets;
+      const available = qcRevisionTargets(order);
+      const selected = available.filter((item) => requested.includes(item.stage));
+      if (!requested.length || selected.length !== new Set(requested).size || selected.length !== requested.length) return "Select valid revision destinations belonging to this project.";
+      const timestamp = new Date().toISOString();
+      const withAttachment = attachSampleFile(order, attachment, timestamp);
+      if (typeof withAttachment === "string") return withAttachment;
+      let reopened: Order = { ...withAttachment, qcRevisionTarget: selected[0].stage, qcRevisionTargets: selected.map((item) => item.stage),
+        qcRevisions: [...(order.qcRevisions ?? []), ...selected.map((item) => ({ target: item.stage, label: item.label, date: timestamp, user: currentUserName, notes: notes.trim(), previousData: qcRevisionPreviousData(order, item.stage), source }))] };
+      for (const { stage: target } of selected) {
+      if (target === "tooling-progress" || target === "rubber-order-setting") {
+        const tooling = target === "tooling-progress";
+        const records = tooling ? reopened.toolingOrders : reopened.rubberOrders;
+        const latest = records.at(-1);
+        if (!latest) return "The selected order no longer exists.";
+        const copy = { ...latest, sequence: latest.sequence + 1, continued: false };
+        reopened = { ...reopened, ...(tooling ? { toolingOrders: [...records, copy] } : { rubberOrders: [...records, copy] }),
+          workflow: { ...reopened.workflow, ...(tooling ? { toolingReady: false, toolingForwarded: false } : { rubberReady: false, rubberForwarded: false }) } };
+      }
+      if (target === "material-request") reopened.workflow = { ...reopened.workflow, materialReady: false };
+      const offsetStep = target === "offset-prepress" ? "prepress" : target === "offset-material-request" ? "material" : target === "offset-plate" ? "tooling" : null;
+      if (offsetStep) reopened.offsetPreparationProgress = { ...reopened.offsetPreparationProgress,
+        [offsetStep]: { revision: (reopened.offsetPreparationProgress?.[offsetStep]?.revision ?? 0) + 1 } };
+      if (target === "offset-press") reopened.offsetPrinting = { statuses: waitingOffsetPrinting(), notes: "", recordedAt: timestamp, updatedBy: currentUserName };
+      if (target === "offset-varnish" && reopened.offsetVarnish) reopened.offsetVarnish = { ...reopened.offsetVarnish, completion: undefined, revision: (reopened.offsetVarnish.revision ?? 0) + 1 };
+      }
+      const target = selected[0].stage;
+      const details = workflowStageDetails[target];
+      reopened = { ...reopened, ...details, stage: target, status: "Revision", tone: "warning", updatedAt: timestamp,
+        workflow: { ...reopened.workflow, currentStage: currentStageForQueue(target), currentProcess: details.process, currentStatus: "in_progress", progress: details.progress } };
+      reopened = appendHistory(reopened, { process: source === "qc" ? "qc_revision" : "sample_decision", stage: expectedStage, status: "revision", user: currentUserName, pic: order.pic,
+        changeSummary: `${source === "qc" ? "QC" : "Sample Decision"} requested revision at ${selected.map((item) => item.label).join(", ")}.`, remark: notes.trim() }, timestamp);
+      return current.map((item) => item.id === projectId ? reopened : item);
+    }, "Revision", projectId);
+  }, [attachSampleFile, commitOrders, currentUserName, currentUserRole]);
+
+  const returnQcRevision = useCallback<WorkflowOrdersContextValue["returnQcRevision"]>(
+    (projectId, targets, notes, expectedUpdatedAt) => returnRevision(projectId, targets, notes, expectedUpdatedAt, "qc"), [returnRevision],
+  );
+  const returnSampleRevision = useCallback<WorkflowOrdersContextValue["returnSampleRevision"]>(
+    (projectId, targets, notes, expectedUpdatedAt, attachment) => returnRevision(projectId, targets, notes, expectedUpdatedAt, "sample-decision", attachment), [returnRevision],
+  );
+
+  const completeSampleDecision = useCallback<WorkflowOrdersContextValue["completeSampleDecision"]>((orderNo, decision, pic, notes, attachment, expectedUpdatedAt) => {
+    if (decision === "revision") return "Select at least one revision destination.";
+    return commitOrders((current) => {
+      const order = current.find((item) => matchesOrder(item, orderNo));
+      if (!order || order.stage !== "sample-completed" || ["cancelled", "completed"].includes(order.workflow.currentStatus)) return "This project is no longer available for Sample Decision.";
+      if (expectedUpdatedAt !== undefined && order.updatedAt !== expectedUpdatedAt) return "Project data changed. Reopen the form and try again.";
+      const timestamp = new Date().toISOString();
+      const withAttachment = attachSampleFile(order, attachment, timestamp);
+      if (typeof withAttachment === "string") return withAttachment;
+      const updated = appendHistory({ ...withAttachment, pic }, {
         process: "sample_decision", pic, status: decision, user: currentUserName,
         changeSummary: "Sample decision: " + decision, remark: notes.trim(),
-      });
+      }, timestamp);
       if (decision === "cancel") {
-        return { ...updated, stage: "completed", process: "Cancelled Project", status: "Cancelled", tone: "danger",
+        const cancelled: Order = { ...updated, stage: "completed", process: "Cancelled Project", status: "Cancelled", tone: "danger",
           workflow: { ...updated.workflow, currentStage: "completed", currentProcess: "project_cancelled", currentStatus: "cancelled" } };
+        return current.map((item) => item.id === order.id ? cancelled : item);
       }
-      return decision === "approve" ? moveToStage(updated, "completed")
-        : moveToStage({ ...updated, status: "Revision", tone: "warning", workflow: { ...updated.workflow, designDecision: null } }, "design-progress", { preserveStatus: true });
-    }));
-  }, [currentUserName, moveToStage, setOrders]);
+      const completed = moveToStage(updated, "completed");
+      return current.map((item) => item.id === order.id ? completed : item);
+    }, "Sample Decision", orderNo);
+  }, [attachSampleFile, commitOrders, currentUserName, moveToStage]);
+
+  const addArchivedSampleAttachment = useCallback<WorkflowOrdersContextValue["addArchivedSampleAttachment"]>((projectId, attachment, expectedUpdatedAt) =>
+    commitOrders((current) => {
+      const order = current.find((item) => item.id === projectId);
+      if (!order || !(order.stage === "completed" || order.workflow.currentStatus === "completed" || order.workflow.currentStatus === "cancelled") ||
+          !order.processHistory.some((item) => item.process === "sample_decision")) return "A sample file can only be added to an archived project with a Sample Decision.";
+      if (order.updatedAt !== expectedUpdatedAt) return "Project data changed. Reopen the form and try again.";
+      const updated = attachSampleFile(order, attachment, new Date().toISOString());
+      if (typeof updated === "string") return updated;
+      return current.map((item) => item.id === projectId ? updated : item);
+    }, "Sample file", projectId), [attachSampleFile, commitOrders]);
 
   const submitSample = useCallback((orderNo: string, submittedDate: string) => {
     const parsed = new Date(submittedDate + "T00:00:00Z");
@@ -2504,6 +2613,7 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
       saveOffsetMaterial,
       saveOffsetVarnish,
       completeOffsetPrinting,
+      saveOffsetPrinting,
       saveOffsetPreparationPlan,
       submitOffsetMaterialPreparation,
       saveOffsetTooling,
@@ -2513,6 +2623,9 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
       updateManualOffsetTooling,
       saveOffsetSpk,
       completeSampleDecision,
+      returnQcRevision,
+      returnSampleRevision,
+      addArchivedSampleAttachment,
       submitSample,
       advanceOrder,
       moveOrderToStage,
@@ -2523,6 +2636,9 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
       addProject,
       editProject,
       completeSampleDecision,
+      returnQcRevision,
+      returnSampleRevision,
+      addArchivedSampleAttachment,
       submitSample,
       advanceOrder,
       cancelIncomingProject,
@@ -2537,6 +2653,7 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
       saveOffsetMaterial,
       saveOffsetVarnish,
       completeOffsetPrinting,
+      saveOffsetPrinting,
       saveOffsetPreparationPlan,
       submitOffsetMaterialPreparation,
       saveOffsetTooling,

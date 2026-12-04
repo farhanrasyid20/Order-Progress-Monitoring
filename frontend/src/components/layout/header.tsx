@@ -1,17 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ChangePasswordModal } from "./change-password-modal";
 import { Icon } from "@/components/ui/icon";
 import { useAuth } from "@/components/auth/auth-provider";
-import { canAccessPath } from "@/lib/auth";
+import { useWorkflowOrders } from "@/components/workflow/workflow-provider";
+import { projectNotifications } from "@/lib/project-notifications";
+import { notificationStorageKey, parseReadNotifications, storeReadNotifications } from "@/lib/notification-read-storage";
 
-const sampleNotifications = [
-  { id: 1, title: "Drawing Awaiting Review", message: "A new drawing has been submitted for review and approval.", time: "5 minutes ago", href: "/review-approval" },
-  { id: 2, title: "Sample Completed", message: "The sample is complete. Choose the next step for this project.", time: "20 minutes ago", href: "/after-sample" },
-  { id: 3, title: "Deadline Reminder", message: "Check the order list for projects approaching their deadlines.", time: "1 hour ago", href: "/orders" },
-];
+const notificationReadEvent = "cots:notification-read";
+const subscribeToReadNotifications = (callback: () => void) => {
+  window.addEventListener("storage", callback);
+  window.addEventListener(notificationReadEvent, callback);
+  return () => { window.removeEventListener("storage", callback); window.removeEventListener(notificationReadEvent, callback); };
+};
+const emptyReadSnapshot = () => "[]";
 
 export type HeaderProps = {
   onOpenMenu: () => void;
@@ -26,13 +30,26 @@ export function Header({
   desktopSidebarCollapsed,
 }: HeaderProps) {
   const { user } = useAuth();
-  const notifications = sampleNotifications.filter(item => user && canAccessPath(user.role, item.href));
+  const { orders } = useWorkflowOrders();
+  const notifications = useMemo(() => user ? projectNotifications(orders, user.role) : [], [orders, user]);
+  const storageKey = user ? notificationStorageKey(user.id) : "";
+  const getReadSnapshot = useCallback(() => {
+    try { return storageKey ? window.localStorage.getItem(storageKey) ?? "[]" : "[]"; } catch { return "[]"; }
+  }, [storageKey]);
+  const readSnapshot = useSyncExternalStore(subscribeToReadNotifications, getReadSnapshot, emptyReadSnapshot);
+  const readNotifications = useMemo(() => parseReadNotifications(readSnapshot), [readSnapshot]);
+  const markRead = (ids: string[]) => {
+    if (!user) return;
+    try {
+      storeReadNotifications(window.localStorage, user.id, ids);
+      window.dispatchEvent(new Event(notificationReadEvent));
+    } catch { /* Browser storage may be unavailable. */ }
+  };
   const [profileOpen, setProfileOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [readNotifications, setReadNotifications] = useState<number[]>([]);
   const notificationRef = useRef<HTMLDivElement>(null);
   const notificationTriggerRef = useRef<HTMLButtonElement>(null);
   const unreadCount = notifications.filter(item => !readNotifications.includes(item.id)).length;
@@ -121,7 +138,7 @@ export function Header({
             <div className="notification-heading">
               <strong>Notifications <small>{unreadCount} unread</small></strong>
               <button type="button" disabled={unreadCount === 0}
-                onClick={() => setReadNotifications(notifications.map((item) => item.id))}>
+                onClick={() => markRead(notifications.map((item) => item.id))}>
                 Mark all as read
               </button>
             </div>
@@ -131,12 +148,12 @@ export function Header({
                 <li key={item.id}>
                   <Link href={item.href} className={`notification-item ${readNotifications.includes(item.id) ? "" : "unread"}`}
                     onClick={() => {
-                      setReadNotifications((current) => current.includes(item.id) ? current : [...current, item.id]);
+                      markRead([item.id]);
                       setNotificationsOpen(false);
                     }}>
                     <span className="notification-item-icon"><Icon name="bell" size={16} /></span>
                     <span className="notification-item-copy">
-                      <strong>{item.title}</strong><span>{item.message}</span><small>{item.time}</small>
+                      <strong>{item.title}</strong><span>{item.message}</span><small>{new Date(item.date).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}</small>
                     </span>
                     {!readNotifications.includes(item.id) && <span className="notification-unread-dot" aria-label="Unread" />}
                   </Link>
