@@ -4,12 +4,14 @@ const { test } = require("node:test");
 const fs = require("node:fs");
 const path = require("node:path");
 const ts = require("typescript");
+const { faFile, faValues, faFileStorage, finishReport } = require("./fa-report-fixtures.cjs");
 
 // Exercise the real provider callbacks with synchronous hook state and in-memory storage.
 function workflowHarness() {
   const states = [];
   const refs = [];
   const persisted = new Map();
+  const faStorage = faFileStorage();
   let failWrites = false;
   let refCursor = 0;
   let actor = "Farhan";
@@ -41,6 +43,7 @@ function workflowHarness() {
       compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
     }).outputText;
     const localRequire = (specifier) => {
+      if (specifier === "@/lib/fa-report-storage") return faStorage;
       if (specifier === "react") return react;
       if (specifier.startsWith("@/") || specifier.startsWith(".")) {
         const base = specifier.startsWith("@/")
@@ -67,7 +70,7 @@ function workflowHarness() {
   };
   const original = structuredClone(api().orders[0]);
   states[2] = true;
-  function start(kinds) {
+  function start(kinds, route = "by_production") {
     states[0] = [{ ...structuredClone(original), id: "parallel-project", no: "PSR-TEST", stage: "order",
       toolingOrders: [], rubberOrders: [], materialRequests: [], processHistory: [],
       workflow: { ...original.workflow, preparationType: "converting", convertingRoute: "by_production",
@@ -76,7 +79,7 @@ function workflowHarness() {
         currentStatus: "new" },
     }];
     api().completeIncomingPreparation("parallel-project", {
-      route: "by_production", preparationOrders: kinds, productionOrder: kinds[0], materialRequested: true, remark: "Plan",
+      route, preparationOrders: kinds, productionOrder: kinds[0], materialRequested: true, remark: "Plan",
     });
   }
   const requirement = (kind, status = "received") => ({ requirementType: kind, status, requestedBy: "PIC",
@@ -89,24 +92,280 @@ function workflowHarness() {
     if (task === "mi") return current.saveMaterialRequest("parallel-project", material(status), complete);
     return current[task === "tooling" ? "saveToolingRequirement" : "saveRubberRequirement"]("parallel-project", requirement(task, status), complete, mode);
   }
-  return { api, queue, start, save, states, load, persisted, failWrites: (fail) => { failWrites = fail; }, loginAs: (name, role = "design") => { actor = name; actorRole = role; } };
+  return { api, queue, start, save, states, load, persisted, faStorage, failWrites: (fail) => { failWrites = fail; }, loginAs: (name, role = "design") => { actor = name; actorRole = role; } };
 }
 
-function reachSampleDecision(h) {
+async function reachSampleDecision(h) {
   h.start(["rubber"]);
   h.save("rubber"); h.save("mi");
   h.api().advanceOrder("parallel-project", {}, { pic: "PIC", deadline: "", sampleNumber: "SAMPLE", notes: "Before" });
   h.api().advanceOrder("parallel-project");
-  h.api().advanceOrder("parallel-project");
-  h.api().submitSample("parallel-project", "2026-10-30");
+  h.loginAs("QC", "qc");
+  await finishReport(h.api(), h.api().orders[0]);
+  assert.equal(await h.api().submitSample("parallel-project", "2026-10-30"), "");
+  h.loginAs("Farhan", "design");
   assert.equal(h.api().orders[0].stage, "sample-completed");
 }
 
 const sampleFile = { name: "sample.bin", size: 5, mimeType: "application/octet-stream", base64: "SGVsbG8=" };
 
-test("Sample Decision atomically saves an optional file, persists it, and enforces one file", () => {
+function startFinishing(h) {
+  h.start(["rubber"]);
+  h.save("rubber"); h.save("mi");
+  h.api().advanceOrder("parallel-project", {}, { pic: "PIC", deadline: "", sampleNumber: "SAMPLE", notes: "Before" });
+  h.api().advanceOrder("parallel-project");
+  h.loginAs("QC", "qc");
+  assert.equal(h.api().orders[0].stage, "fa-report");
+}
+
+function finishingQueues(h) {
+  const { workflowQueueOrders } = h.load(path.resolve(__dirname, "../src/lib/workflow-queues.ts"));
+  return ["fa-report", "submit-sample"].map((stage) => workflowQueueOrders(h.api().orders, stage).map((order) => order.id));
+}
+
+test("FA Report validates all statuses and independently gates both synchronized finishing queues", async () => {
+  for (const returnStatus of ["Returned", "Not return"]) {
+    for (const submissionFirst of [false, true]) {
+      const h = workflowHarness();
+      startFinishing(h);
+      const order = () => h.api().orders[0];
+      const save = (values, files) => h.api().saveFaReport(order().id, values, files, order().updatedAt);
+      assert.deepEqual(finishingQueues(h), [[order().id], [order().id]]);
+      for (const status of ["Pending", "Returned", "Not return"]) {
+        assert.match(await save({ ...faValues, returnStatus: status, returnDate: "2026-11-29" }, []), /at least one/);
+      }
+      assert.match(await save({ ...faValues, returnStatus: "Returned" }, [faFile]), /Return Date/);
+      assert.equal(await save({ ...faValues, returnStatus: "Pending", returnDate: "2026-11-29" }, [faFile]), "");
+      assert.equal(order().faReport.returnDate, null);
+      assert.equal(order().faReport.submissionStatus, "Submitted");
+      assert.equal(order().finishing.faCompleted, false);
+      const count = order().processHistory.length;
+      assert.equal(await save({ ...faValues, returnStatus: "Pending" }, [faFile]), "");
+      assert.equal(order().processHistory.length, count);
+      if (submissionFirst) {
+        assert.equal(await h.api().submitSample(order().id, "2026-11-28"), "");
+        assert.equal(order().finishing.sampleSubmitted, true);
+        assert.equal(order().stage, "fa-report");
+      }
+      assert.deepEqual(finishingQueues(h), [[order().id], [order().id]]);
+      await finishReport(h.api(), order(), { ...faValues, returnStatus, returnDate: "2026-11-29" });
+      if (!submissionFirst) {
+        assert.equal(order().stage, "fa-report");
+        assert.deepEqual(finishingQueues(h), [[order().id], [order().id]]);
+        assert.equal(await h.api().submitSample(order().id, "2026-11-28"), "");
+      }
+      assert.equal(order().stage, "sample-completed");
+      assert.deepEqual(finishingQueues(h), [[], []]);
+      assert.equal(order().sampleSubmissions.length, 1);
+      assert.match(await h.api().submitSample(order().id, "2026-11-28"), /locked/);
+      assert.equal(order().faReport.returnDate, returnStatus === "Returned" ? "2026-11-29" : null);
+    }
+  }
+});
+
+test("closing table history and sidebar workloads remain independent of the parallel finishing gate", async () => {
   const h = workflowHarness();
-  reachSampleDecision(h);
+  startFinishing(h);
+  const { closingTableOrders, closingProcessStatus, closingFaReturnStatus } = h.load(path.resolve(__dirname, "../src/lib/closing-queue.ts"));
+  const { sidebarProjectCounts } = h.load(path.resolve(__dirname, "../src/lib/sidebar-project-counts.ts"));
+  const { canEditClosingStage, normalizeFaReport } = h.load(path.resolve(__dirname, "../src/lib/fa-report.ts"));
+  const order = () => h.api().orders[0];
+  const counts = () => sidebarProjectCounts([order(), order()], false);
+  const save = (returnStatus) => h.api().saveFaReport(order().id, { ...faValues, returnStatus, returnDate: "2026-11-29" }, [faFile], order().updatedAt);
+
+  assert.equal(closingFaReturnStatus(order()), "Pending");
+  assert.equal(closingProcessStatus(order(), "quality-control"), "completed");
+  assert.equal(closingTableOrders([order(), order()], "fa-report").length, 1);
+  assert.equal(counts()["/fa-report"], 1);
+  assert.equal(counts()["/submit-sample"], 1);
+  assert.equal(counts()["/quality-control"], 0);
+  assert.equal(await save("Pending"), "");
+  assert.equal(await h.api().submitSample(order().id, "2026-11-28"), "");
+  assert.equal(closingProcessStatus(order(), "submit-sample"), "completed");
+  assert.equal(counts()["/submit-sample"], 0);
+  assert.equal(counts()["/fa-report"], 1);
+  assert.deepEqual(finishingQueues(h), [[order().id], [order().id]]);
+  assert.equal(await save("Not return"), "");
+  assert.equal(order().stage, "sample-completed");
+  assert.equal(closingFaReturnStatus(order()), "Not return");
+  assert.equal(counts()["/fa-report"], 0);
+  assert.equal(counts()["/after-sample"], 1);
+  assert.equal(canEditClosingStage(order(), "fa-report"), false);
+  assert.equal(h.api().completeSampleDecision(order().id, "approve", "QC", ""), "");
+  assert.equal(closingProcessStatus(order(), "sample-completed"), "completed");
+  assert.equal(counts()["/after-sample"], 0);
+  for (const stage of ["quality-control", "fa-report", "submit-sample", "sample-completed"]) {
+    assert.deepEqual(closingTableOrders([order()], stage).map((item) => item.id), [order().id]);
+    assert.equal(canEditClosingStage(order(), stage), false);
+  }
+  assert.equal(h.api().reactivateFaReport(order().id, order().updatedAt), "");
+  assert.equal(order().faReport.returnStatus, "Not return");
+  assert.equal(closingFaReturnStatus(order()), "Pending");
+  assert.equal(counts()["/fa-report"], 1);
+  assert.equal(order().stage, "completed");
+  const restored = { ...JSON.parse(JSON.stringify(order())), faReport: normalizeFaReport(order().faReport) };
+  assert.equal(sidebarProjectCounts([restored], false)["/fa-report"], 1);
+  assert.equal(await save("Returned"), "");
+  assert.equal(closingFaReturnStatus(order()), "Returned");
+  assert.equal(counts()["/fa-report"], 0);
+  assert.equal(order().stage, "completed");
+
+  const early = { ...order(), id: "early", stage: "order", faReport: undefined, finishing: undefined,
+    sampleSubmissions: undefined, processHistory: [], workflow: { ...order().workflow, currentStatus: "new" } };
+  for (const stage of ["quality-control", "fa-report", "submit-sample", "sample-completed"]) {
+    assert.deepEqual(closingTableOrders([early, order()], stage).map((item) => item.id), [order().id]);
+  }
+  const qcDraft = { ...early, stage: "quality-control", workflow: { ...early.workflow, currentStatus: "in_progress" },
+    processHistory: [{ process: "handoff_details_updated", stage: "quality-control", status: "updated" }] };
+  assert.equal(closingProcessStatus(qcDraft, "quality-control"), "active");
+  assert.equal(closingProcessStatus({ ...qcDraft, stage: "sample-progress" }, "quality-control"), undefined);
+});
+
+test("FA attachment replacement, failure, repeat saves, and archived update preserve exact active files and project history", async () => {
+  const h = workflowHarness();
+  startFinishing(h);
+  const order = () => h.api().orders[0];
+  const files = (count) => Array.from({ length: count }, (_, index) => ({ ...faFile, id: `file-${index}`, name: `FA-${index}.pdf` }));
+  const save = (values, attachments) => h.api().saveFaReport(order().id, values, attachments, order().updatedAt);
+  const pending = { ...faValues, returnStatus: "Pending" };
+  const three = files(3);
+  assert.equal(await save(pending, three), "");
+  const original = structuredClone(order());
+  h.faStorage.fail = true;
+  assert.match(await save(pending, files(4)), /could not be saved/);
+  assert.deepEqual(order(), original);
+  h.faStorage.fail = false;
+  h.failWrites(true);
+  assert.match(await save(pending, files(4)), /could not be saved/);
+  assert.deepEqual(order(), original);
+  h.failWrites(false);
+  for (const count of [4, 2, 3]) {
+    assert.equal(await save(pending, files(count)), "");
+    assert.deepEqual(order().faReport.attachments.map((file) => file.name), files(count).map((file) => file.name));
+    assert.equal(h.faStorage.batches.size, 1);
+  }
+  assert.match(await save(pending, [faFile, faFile]), /duplicate/);
+  assert.equal(await save(faValues, three), "");
+  assert.equal(await h.api().submitSample(order().id, "2026-11-28"), "");
+  assert.equal(h.api().completeSampleDecision(order().id, "approve", "QC", ""), "");
+  const archived = structuredClone(order());
+  h.loginAs("Designer", "design");
+  assert.match(h.api().reactivateFaReport(order().id, order().updatedAt), /cannot/);
+  h.loginAs("QC", "qc");
+  assert.equal(h.api().reactivateFaReport(order().id, order().updatedAt), "");
+  assert.match(h.api().reactivateFaReport(order().id, order().updatedAt), /eligible/);
+  const { normalizePersistedOrder } = h.load(path.resolve(__dirname, "../src/components/workflow/workflow-provider.tsx"));
+  h.states[0] = JSON.parse(h.persisted.get("cots-workflow-orders-v1")).map(normalizePersistedOrder);
+  assert.deepEqual(finishingQueues(h), [[order().id], []]);
+  assert.equal(order().stage, "completed");
+  assert.deepEqual(await h.faStorage.loadFaFiles(order().faReport), three);
+  assert.match(await save(faValues, files(4)), /Returned/);
+  assert.equal(await save({ ...faValues, returnStatus: "Returned", returnDate: "2026-12-01" }, files(4)), "");
+  assert.deepEqual(finishingQueues(h), [[], []]);
+  assert.equal(order().workflow.currentStatus, "completed");
+  assert.equal(order().updatedAt, archived.updatedAt);
+  assert.deepEqual(order().sampleSubmissions, archived.sampleSubmissions);
+  assert.deepEqual(order().processHistory.slice(0, archived.processHistory.length), JSON.parse(JSON.stringify(archived.processHistory)));
+  assert.deepEqual(await h.faStorage.loadFaFiles(order().faReport), files(4));
+  assert.equal(h.faStorage.batches.size, 1);
+  assert.match(h.api().reactivateFaReport(order().id, order().updatedAt), /eligible/);
+});
+
+test("FA attachment collection changes are immutable and duplicate names require explicit replacement", () => {
+  const { addFaFiles, editFaFiles, canReactivateFaReport, normalizeFaReport } = workflowHarness().load(path.resolve(__dirname, "../src/lib/fa-report.ts"));
+  const original = [faFile, { ...faFile, id: "2", name: "second.pdf" }, { ...faFile, id: "3", name: "third.pdf" }];
+  assert.deepEqual(addFaFiles(original, [faFile]), original);
+  assert.equal(addFaFiles(original, [{ ...faFile, id: "4", name: "fourth.pdf" }]).length, 4);
+  const replacement = { ...faFile, id: "new", base64: "V29ybGQ=" };
+  const replaced = editFaFiles(original, [replacement], "replace", faFile.id);
+  assert.equal(replaced.length, 3);
+  assert.equal(replaced[0].id, faFile.id);
+  assert.equal(replaced[0].base64, replacement.base64);
+  assert.equal(original[0].base64, faFile.base64);
+  const four = [...original, { ...faFile, id: "4", name: "fourth.pdf" }];
+  assert.equal(editFaFiles(original, four, "all").length, 4);
+  assert.equal(editFaFiles(four, original.slice(0, 2), "all").length, 2);
+  assert.deepEqual(editFaFiles(original, original.map((file) => ({ ...file, id: "replacement-" + file.id })), "all"), original);
+  assert.equal(original.filter((file) => file.id !== faFile.id).length, 2);
+  assert.throws(() => addFaFiles(original, [{ ...faFile, base64: "V29ybGQ=" }]), /Replace File/);
+  assert.equal(original.length, 3);
+  assert.deepEqual(normalizeFaReport({ ...faValues, attachment: faFile }).attachments.map((file) => file.name), [faFile.name]);
+  assert.equal(canReactivateFaReport({ stage: "completed", workflow: { currentStatus: "completed" } }), false);
+});
+
+test("FA attachments accept 10 MB while the Sample Decision attachment limit remains 1 MB", () => {
+  const h = workflowHarness();
+  const { validateFaAttachment, validateFaReport, FA_ATTACHMENT_MAX_BYTES } = h.load(path.resolve(__dirname, "../src/lib/fa-report.ts"));
+  const { validateSampleAttachment } = h.load(path.resolve(__dirname, "../src/lib/sample-attachment.ts"));
+  const large = { ...faFile, size: FA_ATTACHMENT_MAX_BYTES, base64: Buffer.alloc(FA_ATTACHMENT_MAX_BYTES).toString("base64") };
+  assert.equal(FA_ATTACHMENT_MAX_BYTES, 10 * 1024 * 1024);
+  assert.equal(validateFaAttachment(large), "");
+  assert.equal(validateFaReport(faValues, [large], false), "");
+  assert.match(validateFaAttachment({ ...large, size: large.size + 1 }), /10 MB/);
+  assert.match(validateSampleAttachment(large), /1 MB/);
+  assert.match(validateFaAttachment({ ...faFile, size: 3, base64: "AAA\n" }), /could not be read/);
+});
+
+test("FA cleanup preserves nested history references and removes only unreferenced batches", async () => {
+  const h = workflowHarness();
+  startFinishing(h);
+  const order = () => h.api().orders[0];
+  const pending = { ...faValues, returnStatus: "Pending" };
+  const save = (files) => h.api().saveFaReport(order().id, pending, files, order().updatedAt);
+  assert.equal(await save([faFile]), "");
+  const historicBatch = order().faReport.fileBatchId;
+  const retained = JSON.parse(h.persisted.get("cots-workflow-orders-v1"));
+  retained[0].processHistory.push({ process: "legacy_fa_snapshot", status: "saved", date: order().updatedAt, user: "QC", remark: "", previousData: { faReport: retained[0].faReport } });
+  const { normalizePersistedOrder } = h.load(path.resolve(__dirname, "../src/components/workflow/workflow-provider.tsx"));
+  h.persisted.set("cots-workflow-orders-v1", JSON.stringify(retained));
+  h.states[0] = retained.map(normalizePersistedOrder);
+  const { referencedFaFileBatches } = h.load(path.resolve(__dirname, "../src/lib/fa-report-storage.ts"));
+  assert.deepEqual([...referencedFaFileBatches(retained)], [historicBatch]);
+  h.faStorage.batches.set("unreferenced", [faFile]);
+  const replacement = { ...faFile, name: "replacement.pdf" };
+  assert.equal(await save([replacement]), "");
+  const currentBatch = order().faReport.fileBatchId;
+  assert.notEqual(currentBatch, historicBatch);
+  assert.deepEqual(order().faReport.attachments.map((file) => file.name), [replacement.name]);
+  assert.deepEqual([...h.faStorage.batches.keys()].sort(), [historicBatch, currentBatch].sort());
+  assert.deepEqual([...referencedFaFileBatches(order())].sort(), [historicBatch, currentBatch].sort());
+  h.failWrites(true);
+  assert.match(await save([faFile]), /could not be saved/);
+  h.failWrites(false);
+  assert.equal(order().faReport.fileBatchId, currentBatch);
+  assert.deepEqual([...h.faStorage.batches.keys()].sort(), [historicBatch, currentBatch].sort());
+  assert.deepEqual(await h.faStorage.loadFaFiles(order().faReport), [replacement]);
+});
+
+test("FA Report persistence retains completion and reactivation state and blocks missing file batches", async () => {
+  const h = workflowHarness();
+  startFinishing(h);
+  const order = () => h.api().orders[0];
+  const restore = () => {
+    const { normalizePersistedOrder } = h.load(path.resolve(__dirname, "../src/components/workflow/workflow-provider.tsx"));
+    h.states[0] = JSON.parse(h.persisted.get("cots-workflow-orders-v1")).map(normalizePersistedOrder);
+  };
+  assert.equal(await h.api().saveFaReport(order().id, { ...faValues, returnStatus: "Returned", returnDate: "2026-11-30" }, [faFile], order().updatedAt), "");
+  restore();
+  assert.deepEqual(finishingQueues(h), [[order().id], [order().id]]);
+  assert.deepEqual(await h.faStorage.loadFaFiles(order().faReport), [faFile]);
+  const batch = order().faReport.fileBatchId;
+  h.faStorage.batches.delete(batch);
+  assert.match(await h.api().submitSample(order().id, "2026-11-30"), /verified/);
+  assert.equal(order().stage, "fa-report");
+  assert.equal(order().finishing.sampleSubmitted, false);
+  h.faStorage.batches.set(batch, [faFile]);
+  assert.equal(await h.api().submitSample(order().id, "2026-11-30"), "");
+  restore();
+  assert.equal(order().stage, "sample-completed");
+  assert.deepEqual(finishingQueues(h), [[], []]);
+  assert.equal(h.api().completeSampleDecision(order().id, "approve", "QC", ""), "");
+  assert.match(h.api().reactivateFaReport(order().id, order().updatedAt), /eligible/);
+});
+
+test("Sample Decision atomically saves an optional file, persists it, and enforces one file", async () => {
+  const h = workflowHarness();
+  await reachSampleDecision(h);
   let order = h.api().orders[0];
   h.loginAs("QC User", "qc");
   assert.match(h.api().completeSampleDecision(order.id, "approve", "PIC", "", sampleFile, order.updatedAt), /Only Design/);
@@ -128,9 +387,9 @@ test("Sample Decision atomically saves an optional file, persists it, and enforc
   assert.match(h.api().addArchivedSampleAttachment(order.id, sampleFile, order.updatedAt), /already has/);
 });
 
-test("History & Archive accepts a missing sample file only from Design or Superadmin", () => {
+test("History & Archive accepts a missing sample file only from Design or Superadmin", async () => {
   const h = workflowHarness();
-  reachSampleDecision(h);
+  await reachSampleDecision(h);
   let order = h.api().orders[0];
   assert.equal(h.api().completeSampleDecision(order.id, "approve", "PIC", "", undefined, order.updatedAt), "");
   order = h.api().orders[0];
@@ -145,9 +404,9 @@ test("History & Archive accepts a missing sample file only from Design or Supera
   assert.match(h.api().addArchivedSampleAttachment(order.id, sampleFile, order.updatedAt), /already has/);
 });
 
-test("Sample Decision revision stores its file and revision together", () => {
+test("Sample Decision revision stores its file and revision together", async () => {
   const h = workflowHarness();
-  reachSampleDecision(h);
+  await reachSampleDecision(h);
   let order = h.api().orders[0];
   h.failWrites(true);
   assert.match(h.api().returnSampleRevision(order.id, ["rubber-order-setting"], "Fix", order.updatedAt, sampleFile), /could not be saved/);
@@ -161,9 +420,9 @@ test("Sample Decision revision stores its file and revision together", () => {
   assert.equal(order.processHistory.at(-1).process, "sample_decision");
 });
 
-test("a file can be added after a Sample Decision cancellation, but not to unrelated archives", () => {
+test("a file can be added after a Sample Decision cancellation, but not to unrelated archives", async () => {
   const h = workflowHarness();
-  reachSampleDecision(h);
+  await reachSampleDecision(h);
   let order = h.api().orders[0];
   assert.equal(h.api().completeSampleDecision(order.id, "cancel", "PIC", "Cancelled", undefined, order.updatedAt), "");
   order = h.api().orders[0];
@@ -296,14 +555,16 @@ test("QC can reopen Rubber and Tooling together without releasing the project ea
   }
 });
 
-test("Sample Decision sends multiple selected Converting steps back and retains the decision history", () => {
+test("Sample Decision sends multiple selected Converting steps back and retains the decision history", async () => {
   const h = workflowHarness();
   h.start(["tooling", "rubber"]);
   h.save("tooling"); h.save("rubber"); h.save("mi");
   h.api().advanceOrder("parallel-project", {}, { pic: "PIC", deadline: "", sampleNumber: "SAMPLE", notes: "Before" });
   h.api().advanceOrder("parallel-project");
-  h.api().advanceOrder("parallel-project");
-  h.api().submitSample("parallel-project", "2026-10-30");
+  h.loginAs("QC", "qc");
+  await finishReport(h.api(), h.api().orders[0]);
+  assert.equal(await h.api().submitSample("parallel-project", "2026-10-30"), "");
+  h.loginAs("Farhan", "design");
   let order = h.api().orders[0];
   assert.equal(order.stage, "sample-completed");
   assert.match(h.api().returnSampleRevision(order.id, [], "", order.updatedAt), /destination/i);
@@ -543,6 +804,30 @@ test("draft saves and incomplete statuses cannot release the shared project", ()
 });
 
 for (const status of ["released", "received"]) {
+  test(`Converting By Design continues MI alone from Incoming Design to Sample Progress with ${status}`, () => {
+    const h = workflowHarness();
+    h.start([], "by_design");
+    const order = () => h.api().orders[0];
+    assert.equal(order().stage, "design-progress");
+    assert.equal(h.queue.materialRequestQueueEntries(order()).length, 1);
+    assert.equal(h.queue.isInRequirementQueue(order(), "tooling"), false);
+    assert.equal(h.queue.isInRequirementQueue(order(), "rubber"), false);
+    h.save("mi", false, status);
+    assert.equal(order().stage, "design-progress");
+    h.save("mi", true, "requested");
+    assert.equal(order().stage, "design-progress");
+    h.save("mi", true, status);
+    assert.equal(order().stage, "sample-progress");
+    assert.equal(order().workflow.materialReady, true);
+    assert.equal(h.queue.materialRequestQueueEntries(order()).length, 0);
+    assert.equal(order().materialRequests.at(-1).status, status);
+    assert.equal(h.api().orders.length, 1);
+    h.api().advanceOrder(order().id, {}, { pic: "PIC", deadline: "", sampleNumber: "SAMPLE", notes: "Sample completed" });
+    assert.equal(order().stage, "quality-control");
+    h.api().advanceOrder(order().id);
+    assert.equal(order().stage, "fa-report");
+    assert.deepEqual(finishingQueues(h), [[order().id], [order().id]]);
+  });
   test(`MI-only project reaches Sample Progress after ${status}, retaining latest MI input`, () => {
     const h = workflowHarness();
     h.start([]);

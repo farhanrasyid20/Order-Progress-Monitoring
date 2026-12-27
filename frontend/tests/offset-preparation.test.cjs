@@ -4,6 +4,7 @@ const { test } = require("node:test");
 const fs = require("node:fs");
 const path = require("node:path");
 const ts = require("typescript");
+const { faFileStorage, finishReport } = require("./fa-report-fixtures.cjs");
 
 function loadTypeScript(filename, cache = new Map()) {
   if (cache.has(filename)) return cache.get(filename).exports;
@@ -94,6 +95,13 @@ test("closing queues edit from details only for an authorized active project", (
     };
     const table = find(render(), "OrderTable");
     assert.equal(table.onEditOrder, undefined, stage);
+    assert.equal(table.orders.length, 1, stage);
+    const filters = find(render(), "QueueTableFilters");
+    assert.ok(filters, stage);
+    assert.equal(find(render(), "ProcessSummary"), undefined, stage);
+    assert.deepEqual(filters.controls.map((control) => control.label),
+      ["PIC", "Preparation Type", stage === "fa-report" ? "Return Status" : "Project Status"]);
+    assert.equal(filters.controls[2].defaultValue, stage === "fa-report" ? "Pending" : "Active");
     table.onViewOrder(order);
     assert.equal(find(render(false), "ProjectHistoryModal").onEditPreparation, undefined, stage);
     assert.equal(typeof find(render(), "ProjectHistoryModal").onEditPreparation, "function", stage);
@@ -107,11 +115,45 @@ test("closing queues edit from details only for an authorized active project", (
     assert.equal(find(edited, "ProjectHistoryModal"), undefined, stage);
     assert.equal(editCalls.at(-1).order, order, stage);
   }
+
+  states.length = 0;
+  const pending = { ...original, id: "pending", no: "FA-001", customer: "Customer A", product: "Carton",
+    pic: "Designer A", stage: "fa-report", finishing: { faCompleted: false, sampleSubmitted: false },
+    workflow: { ...original.workflow, preparationType: "converting", convertingRoute: "by_design", currentStatus: "waiting" } };
+  const returned = { ...pending, id: "returned", no: "FA-002", stage: "completed", pic: "Designer B",
+    faReport: { returnStatus: "Returned", pic: "FA Staff", picCustomer: "Customer PIC" },
+    finishing: { faCompleted: true, sampleSubmitted: true },
+    workflow: { ...pending.workflow, preparationType: "offset", currentStatus: "completed" } };
+  const production = { ...pending, id: "production", no: "FA-003", pic: "Designer A",
+    workflow: { ...pending.workflow, convertingRoute: "by_production" } };
+  orders = [pending, production, returned, returned];
+  const renderFa = () => {
+    cursor = 0;
+    return WorkflowStageView({ stage: "fa-report", detailEditOnly: true, canEditDetail: true, renderEditModal: () => null });
+  };
+  const filterProps = () => find(renderFa(), "QueueTableFilters");
+  const tableIds = () => find(renderFa(), "OrderTable").orders.map((order) => order.id);
+  assert.deepEqual(tableIds(), ["pending", "production"]);
+  assert.deepEqual(filterProps().controls[0].options, ["Designer A", "Designer B"]);
+  assert.equal(filterProps().controls[2].allowAll, false);
+  filterProps().onValueChange("preparationType", "Converting");
+  filterProps().onQueryChange("dEsIgNeR a");
+  assert.deepEqual(tableIds(), ["pending", "production"]);
+  filterProps().onValueChange("returnStatus", "Returned");
+  assert.deepEqual(tableIds(), []);
+  filterProps().onValueChange("preparationType", "Offset");
+  filterProps().onQueryChange("fa-002");
+  assert.deepEqual(tableIds(), ["returned"]);
+  filterProps().onValueChange("pic", "Designer A");
+  assert.deepEqual(tableIds(), []);
+  filterProps().onValueChange("pic", "Designer B");
+  assert.deepEqual(tableIds(), ["returned"]);
 });
 
 const providerModuleSources = new Map();
 
 function providerHarness(storage = memoryStorage()) {
+  const faStorage = faFileStorage();
   const states = [];
   const callbacks = [];
   const effectDependencies = [];
@@ -163,6 +205,7 @@ function providerHarness(storage = memoryStorage()) {
       providerModuleSources.set(filename, source);
     }
     const localRequire = (specifier) => {
+      if (specifier === "@/lib/fa-report-storage") return faStorage;
       if (specifier === "react") return react;
       if (specifier.startsWith("@/") || specifier.startsWith(".")) {
         const base = specifier.startsWith("@/") ? path.resolve(__dirname, "../src", specifier.slice(2)) : path.resolve(path.dirname(filename), specifier);
@@ -177,10 +220,10 @@ function providerHarness(storage = memoryStorage()) {
     return loadedModule.exports;
   };
   const { WorkflowOrdersProvider } = load(path.resolve(__dirname, "../src/components/workflow/workflow-provider.tsx"));
-  const api = (commitEffects = true) => {
+  const api = (commitEffects = true, currentUserRole = "design") => {
     cursor = 0;
     effects = [];
-    const value = WorkflowOrdersProvider({ children: null, currentUserName: "Offset User" }).props.value;
+    const value = WorkflowOrdersProvider({ children: null, currentUserName: "Offset User", currentUserRole }).props.value;
     if (commitEffects) effects.forEach((effect) => effect());
     const completePrinting = value.completeOffsetPrinting;
     return { ...value, completeOffsetPrintingRaw: completePrinting, completeOffsetPrinting: (id, notes, updatedAt) => completePrinting(id, notes, updatedAt, { printing: "Done", glue: "Done", finishing: "Done", diecut: "Done" }) };
@@ -901,15 +944,15 @@ test("QC can reopen multiple Offset branches and keeps Printing blocked until al
   assert.equal(h.api().orders[0].qcRevisions.length, 3);
 });
 
-test("Sample Decision revisions reopen Offset branches and pass Printing again before QC", () => {
+test("Sample Decision revisions reopen Offset branches and pass Printing again before QC", async () => {
   const h = providerHarness();
   assert.equal(submitPlan(h, ["tooling", "varnish"], readyTooling), "");
   for (const step of ["prepress", "material", "tooling", "varnish"]) assert.equal(saveReadyStep(h, step), "");
   let order = h.api().orders[0];
   assert.equal(h.api().completeOffsetPrinting(order.id, "Before", order.updatedAt), "");
   h.api().advanceOrder(order.id);
-  h.api().advanceOrder(order.id);
-  h.api().submitSample(order.id, "2026-11-30");
+  await finishReport(h.api(true, "qc"), h.api().orders[0]);
+  assert.equal(await h.api(true, "qc").submitSample(order.id, "2026-11-30"), "");
   order = h.api().orders[0];
   assert.equal(order.stage, "sample-completed");
   assert.equal(h.api().returnSampleRevision(order.id, ["offset-plate", "offset-varnish"], "Fix both", order.updatedAt), "");
@@ -927,7 +970,7 @@ test("Sample Decision revisions reopen Offset branches and pass Printing again b
   assert.equal(order.qcRevisions[0].source, "sample-decision");
 });
 
-test("Offset queues retain the same project and per-menu completions across Printing, QC, completion, and reload", () => {
+test("Offset queues retain the same project and per-menu completions across Printing, QC, completion, and reload", async () => {
   const h = providerHarness();
   const order = () => h.api().orders[0];
   const original = order();
@@ -950,8 +993,12 @@ test("Offset queues retain the same project and per-menu completions across Prin
   const downstreamStorage = memoryStorage();
   downstreamStorage.setItem("cots-workflow-orders-v1", h.storage.getItem("cots-workflow-orders-v1"));
 
-  for (const stage of ["fa-report", "submit-sample", "sample-completed", "completed"]) {
-    if (stage === "sample-completed") h.api().submitSample(order().id, "2026-11-28");
+  for (const stage of ["fa-report", "sample-completed", "completed"]) {
+    if (stage === "sample-completed") {
+      await finishReport(h.api(true, "qc"), order());
+      assert.equal(order().stage, "fa-report");
+      assert.equal(await h.api(true, "qc").submitSample(order().id, "2026-11-28"), "");
+    }
     else if (stage === "completed") h.api().completeSampleDecision(order().id, "approve", "Offset User", "");
     else h.api().advanceOrder(order().id);
     assert.equal(order().stage, stage);
@@ -1305,6 +1352,44 @@ test("Prepress Details edits the project and shows the saved data and history on
   const saved = providerHarness(h.storage).api().orders[0];
   assert.equal(saved.mainData.component, "Updated Prepress Project");
   assert.equal(saved.processHistory.at(-1).process, "project_updated");
+});
+
+test("Preparation confirmation dialogs recover an already-open native dialog and safely replay their effects", () => {
+  for (const [file, exportName] of [
+    ["offset-continue-confirmation.tsx", "PreparationSaveDialog"],
+    ["offset-tooling-management-modals.tsx", "OffsetToolingErrorDialog"],
+  ]) {
+    let effect;
+    let dismissed = 0;
+    let opens = 0;
+    const element = {
+      open: true,
+      close() { this.open = false; },
+      showModal() {
+        if (this.open) throw new Error("InvalidStateError: dialog is already open");
+        this.open = true;
+        opens++;
+      },
+    };
+    const mocks = new Map([["react", {
+      ...require("react"), useId: () => "dialog", useRef: () => ({ current: element }),
+      useState: (value) => [value, () => {}], useEffect: (callback) => { effect = callback; },
+    }], ["@/components/workflow/workflow-provider", { useWorkflowOrders: () => ({}) }]]);
+    const Component = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/app/offset/components", file), mocks)[exportName];
+    const props = { message: "Confirm", onCancel: () => { dismissed++; }, onClose: () => { dismissed++; } };
+    const node = Component(props);
+    if (typeof node.type === "function") node.type(node.props);
+    const cleanup = effect();
+    assert.equal(element.open, true);
+    cleanup();
+    assert.equal(element.open, false);
+    const replayCleanup = effect();
+    assert.equal(element.open, true);
+    replayCleanup();
+    assert.equal(element.open, false);
+    assert.equal(opens, 2);
+    assert.equal(dismissed, 0);
+  }
 });
 
 test("Offset Continue confirmation defers saves, and Cancel keeps all five editors open", () => {

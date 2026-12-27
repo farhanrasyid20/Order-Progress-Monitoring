@@ -11,7 +11,7 @@ export type OrderFiltersProps = {
   onQueryChange: (value: string) => void;
   onPicChange: (value: string) => void;
   onClear: () => void;
-  /** History & Archive retains the reset action; Incoming Design uses its project-status selector. */
+  /** Optional reset action for callers that need it. */
   showReset?: boolean;
   /** Incoming Design uses project type because workflow cards own status filtering. */
   preparationType?: string;

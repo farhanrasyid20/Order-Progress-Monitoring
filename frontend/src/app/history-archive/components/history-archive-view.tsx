@@ -9,10 +9,11 @@ import { useTablePagination } from "@/components/ui/use-table-pagination";
 import { useWorkflowOrders } from "@/components/workflow/workflow-provider";
 import { OrderFilters } from "@/app/orders/components/order-filters";
 import type { Order } from "@/types/order";
+import { canManageFaReport } from "@/lib/fa-report";
 
 /** Read-only archive of projects closed from the workflow. */
 export function HistoryArchiveView() {
-  const { orders, currentUserRole, addArchivedSampleAttachment } = useWorkflowOrders();
+  const { orders, currentUserRole, addArchivedSampleAttachment, reactivateFaReport } = useWorkflowOrders();
   const [query, setQuery] = useState("");
   const [pic, setPic] = useState("");
   const [status, setStatus] = useState("");
@@ -58,6 +59,7 @@ export function HistoryArchiveView() {
         status={status}
         people={people}
         statuses={statuses}
+        showReset={false}
         onQueryChange={(value) => { setQuery(value); pagination.resetPage(); }}
         onPicChange={(value) => { setPic(value); pagination.resetPage(); }}
         onStatusChange={(value) => { setStatus(value); pagination.resetPage(); }}
@@ -85,6 +87,7 @@ export function HistoryArchiveView() {
       </OrderCard>
       {historyOrder ? (
         <ProjectHistoryModal order={orders.find((order) => order.id === historyOrder.id) ?? historyOrder} archiveDetails onClose={() => setHistoryOrder(null)}
+          onReactivateFaReport={canManageFaReport(currentUserRole) ? (updatedAt) => reactivateFaReport(historyOrder.id, updatedAt) : undefined}
           onAttachSampleFile={(["design", "superadmin"].includes(currentUserRole) && historyOrder.processHistory.some((item) => item.process === "sample_decision"))
             ? (attachment, expectedUpdatedAt) => addArchivedSampleAttachment(historyOrder.id, attachment, expectedUpdatedAt) : undefined} />
       ) : null}

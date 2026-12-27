@@ -125,7 +125,13 @@ function ToolingContinueDialog({ title, message, reason, onDismiss, onContinue, 
   const dialog = useRef<HTMLDialogElement>(null);
   const [error, setError] = useState("");
   const confirming = Boolean(onContinue);
-  useEffect(() => { dialog.current?.showModal(); }, []);
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    if (element.open) element.close();
+    element.showModal();
+    return () => { if (element.open) element.close(); };
+  }, []);
 
   function dismiss() {
     dialog.current?.close();

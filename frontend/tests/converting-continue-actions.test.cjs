@@ -129,7 +129,7 @@ test("Add Tooling and Add Rubber keep fulfilment fields optional, while Edit req
   const toolingEdit = sourceFile("app/converting/components/tooling-edit-modal.tsx");
   const editSources = [sourceFile("app/converting/components/rubber-edit-modal.tsx")];
   const addFields = ["Received Date", "Supplier / Vendor", "Invoice Number", "Price"];
-  const editFields = ["Received Date *", "Supplier / Vendor *", "Invoice Number *", "Price *"];
+  const editFields = addFields.map((label) => `${label} {status !== "ready" ? "*" : ""}`);
 
   for (const label of addFields) {
     assert.doesNotMatch(inputAttributes(add, label), /\brequired\b/);
@@ -138,11 +138,12 @@ test("Add Tooling and Add Rubber keep fulfilment fields optional, while Edit req
   for (const source of editSources) {
     assert.match(source, /const \[supplier, setSupplier\] = useState/);
     for (const label of editFields) {
-      assert.match(inputAttributes(source, label), /\brequired\b/);
+      assert.match(inputAttributes(source, label), /required=\{status !== "ready"\}/);
     }
-    const supplier = inputAttributes(source, "Supplier / Vendor *");
+    const supplier = inputAttributes(source, editFields[1]);
     assert.match(supplier, /onChange=\{\(event\) => setSupplier\(event\.target\.value\)\}/);
     assert.doesNotMatch(supplier, /\bdisabled\b/);
+    assert.match(inputAttributes(source, editFields[0]), /disabled=\{status === "ready"\}/);
   }
   assert.match(toolingEdit, /required=\{status !== "ready"\}/);
   assert.match(toolingEdit, /disabled=\{status === "ready"\}/);

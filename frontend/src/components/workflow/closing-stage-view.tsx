@@ -2,6 +2,7 @@
 
 import { WorkflowStageView } from "./workflow-stage-view";
 import { HandoffModal } from "./handoff-modal";
+import { FaReportEditModal } from "./fa-report-edit-modal";
 import type { IconName } from "@/components/ui/icon";
 import type { WorkflowStage } from "@/types/order";
 
@@ -45,7 +46,7 @@ export function ClosingStageView({
       summaryLanguage={language}
       queueTitle={queueTitle}
       queueCopy={queueCopy}
-      renderEditModal={({ order, onClose }) => (
+      renderEditModal={({ order, onClose }) => stage === "fa-report" ? <FaReportEditModal order={order} onClose={onClose} /> : (
         <HandoffModal
           order={order}
           language={language}

@@ -13,6 +13,8 @@ import { DateRangeExportControls } from "@/components/ui/date-range-export-contr
 import { useWorkflowOrders } from "@/components/workflow/workflow-provider";
 import { convertingRequirementEditError, hasConvertingRequirementCompletion } from "@/lib/requirement-queue";
 import { workflowQueueOrders } from "@/lib/workflow-queues";
+import { canEditClosingStage } from "@/lib/fa-report";
+import { closingFaReturnStatus, closingProcessStatus, closingTableOrders, isClosingQueueStage, type ClosingQueueStage } from "@/lib/closing-queue";
 import { PreparationSaveDialog } from "@/app/offset/components/offset-continue-confirmation";
 import { isOffsetQueueCompleted, isOffsetQueueStage } from "@/lib/offset-queue";
 import { canEditOffsetVarnish, hasValidOffsetVarnishCompletion } from "@/lib/offset-preparation";
@@ -40,6 +42,8 @@ export type QueueTableFilter = {
   valuesFor: (orders: readonly Order[]) => readonly string[];
   preserveOrder?: boolean;
   labelForOption?: (option: string) => string;
+  defaultValue?: string;
+  allowAll?: boolean;
   matches: (order: Order, value: string) => boolean;
 };
 
@@ -48,6 +52,38 @@ export type QueueTableFilterConfig = {
   matchesSearch: (order: Order, normalizedQuery: string) => boolean;
   filters: readonly QueueTableFilter[];
 };
+
+function closingTableFilters(stage: ClosingQueueStage): QueueTableFilterConfig {
+  return {
+    searchPlaceholder: "Search Sample Number, customer, product, or PIC...",
+    matchesSearch: (order, query) => [
+      order.no, order.customer, order.product, order.pic, order.mainData.custName, order.mainData.component,
+    ].some((value) => value?.toLowerCase().includes(query)),
+    filters: [
+      {
+        key: "pic", label: "PIC",
+        valuesFor: (orders) => orders.map((order) => order.pic.trim()).filter((name) => name !== "-"),
+        matches: (order, value) => order.pic.trim() === value,
+      },
+      {
+        key: "preparationType", label: "Preparation Type",
+        valuesFor: () => ["Converting", "Offset"],
+        matches: (order, value) => order.workflow.preparationType === value.toLowerCase(),
+      },
+      stage === "fa-report" ? {
+        key: "returnStatus", label: "Return Status",
+        valuesFor: () => ["Pending", "Returned", "Not return"], preserveOrder: true,
+        defaultValue: "Pending", allowAll: false,
+        matches: (order, value) => closingFaReturnStatus(order) === value,
+      } : {
+        key: "projectStatus", label: "Project Status",
+        valuesFor: () => ["Active", "Completed"], preserveOrder: true,
+        defaultValue: "Active",
+        matches: (order, value) => closingProcessStatus(order, stage) === value.toLowerCase(),
+      },
+    ],
+  };
+}
 
 const materialStatusOptions: readonly RecordFilterOption[] = [
   { value: "draft", label: "Draft" },
@@ -137,11 +173,14 @@ export function WorkflowStageView({
   const [pic, setPic] = useState("");
   const [recordStatus, setRecordStatus] = useState("");
   const [queueFilterValues, setQueueFilterValues] = useState<Record<string, string>>({});
+  const closingStage = isClosingQueueStage(stage) ? stage : undefined;
+  const tableFilters = useMemo(() => queueTableFilters ?? (closingStage ? closingTableFilters(closingStage) : undefined),
+    [queueTableFilters, closingStage]);
   const offsetQueueStage = isOffsetQueueStage(stage) ? stage : undefined;
   const convertingRequirement = stage === "tooling-progress" ? "tooling" : stage === "rubber-order-setting" ? "rubber" : undefined;
   const queueOrders = useMemo(
-    () => workflowQueueOrders(orders, stage),
-    [orders, stage],
+    () => closingStage ? closingTableOrders(orders, closingStage) : workflowQueueOrders(orders, stage),
+    [orders, stage, closingStage],
   );
   const completedOrderIds = useMemo(() => new Set(offsetQueueStage
     ? queueOrders.filter((order) => isOffsetQueueCompleted(order, offsetQueueStage)).map((order) => order.id)
@@ -154,18 +193,22 @@ export function WorkflowStageView({
       : [],
     [convertingTableFilter, queueOrders],
   );
-  const queueFilterControls = useMemo<QueueFilterControl[]>(() => queueTableFilters
-    ? queueTableFilters.filters.map((filter) => {
+  const queueFilterControls = useMemo<QueueFilterControl[]>(() => tableFilters
+    ? tableFilters.filters.map((filter) => {
       const options = [...new Set(filter.valuesFor(queueOrders).filter(Boolean))];
-      return { key: filter.key, label: filter.label, options: filter.preserveOrder ? options : options.sort(), labelForOption: filter.labelForOption };
+      return { key: filter.key, label: filter.label, options: filter.preserveOrder ? options : options.sort(), labelForOption: filter.labelForOption,
+        defaultValue: filter.defaultValue, allowAll: filter.allowAll };
     })
-    : [], [queueOrders, queueTableFilters]);
+    : [], [queueOrders, tableFilters]);
   const filteredQueueOrders = useMemo(() => {
     const completedOnly = recordStatus === completedOption.value;
     const visibleQueue = completedOnly ? queueOrders.filter((order) => completedOrderIds.has(order.id)) : queueOrders;
-    if (queueTableFilters) {
+    if (tableFilters) {
       const normalizedQuery = query.trim().toLowerCase();
-      return visibleQueue.filter((order) => queueTableFilters.matchesSearch(order, normalizedQuery) && queueTableFilters.filters.every((filter) => !queueFilterValues[filter.key] || filter.matches(order, queueFilterValues[filter.key])));
+      return visibleQueue.filter((order) => tableFilters.matchesSearch(order, normalizedQuery) && tableFilters.filters.every((filter) => {
+        const value = queueFilterValues[filter.key] ?? filter.defaultValue ?? "";
+        return !value || filter.matches(order, value);
+      }));
     }
     if (!convertingTableFilter) return visibleQueue;
 
@@ -180,7 +223,7 @@ export function WorkflowStageView({
 
       return matchesQuery && matchesPic && matchesStatus;
     });
-  }, [completedOrderIds, convertingTableFilter, pic, query, queueFilterValues, queueOrders, queueTableFilters, recordStatus]);
+  }, [completedOrderIds, convertingTableFilter, pic, query, queueFilterValues, queueOrders, tableFilters, recordStatus]);
   const pagination = useTablePagination(filteredQueueOrders);
   const exportReport = useMemo(
     () => dateRangeExport ? dateRangeExport(orders) : null,
@@ -191,8 +234,7 @@ export function WorkflowStageView({
   const historyDetailsStage = stage === "offset-material-request" ? "material" : stage === "offset-plate" ? "tooling" : stage === "offset-varnish" ? "varnish" : stage === "offset-press" ? "printing" : undefined;
   const displayedHistoryOrder = (offsetQueueStage || convertingRequirement || detailEditOnly) && historyOrder ? orders.find((order) => order.id === historyOrder.id) ?? historyOrder : historyOrder;
   const canEditClosingOrder = Boolean(detailEditOnly && canEditDetail && displayedHistoryOrder &&
-    orders.some((order) => order.id === displayedHistoryOrder.id && order.stage === stage &&
-      order.workflow.currentStatus !== "cancelled" && order.workflow.currentStatus !== "completed"));
+    orders.some((order) => order.id === displayedHistoryOrder.id && canEditClosingStage(order, stage)));
   const canRequestPreparationEdit = displayedHistoryOrder && displayedHistoryOrder.workflow.currentStatus !== "cancelled" && (convertingRequirement || stage === "offset-plate" ||
     (stage === "offset-material-request" && canRequestOffsetPreparationEdit(displayedHistoryOrder, "material")) ||
     (stage === "offset-varnish" && (canEditOffsetVarnish(displayedHistoryOrder) || hasValidOffsetVarnishCompletion(displayedHistoryOrder))) ||
@@ -234,7 +276,7 @@ export function WorkflowStageView({
         {pageAction}
       </div>
 
-      {queueTableFilters ? <QueueTableFilters query={query} searchPlaceholder={queueTableFilters.searchPlaceholder} controls={queueFilterControls} values={queueFilterValues} onQueryChange={(value) => { setQuery(value); resetPage(); }} onValueChange={(key, value) => { setQueueFilterValues((current) => ({ ...current, [key]: value })); resetPage(); }} /> : convertingTableFilter ? (
+      {tableFilters ? <QueueTableFilters query={query} searchPlaceholder={tableFilters.searchPlaceholder} controls={queueFilterControls} values={queueFilterValues} onQueryChange={(value) => { setQuery(value); resetPage(); }} onValueChange={(key, value) => { setQueueFilterValues((current) => ({ ...current, [key]: value })); resetPage(); }} /> : convertingTableFilter ? (
         <OrderFilters
           query={query}
           preparationType=""
@@ -257,7 +299,7 @@ export function WorkflowStageView({
           onStatusChange={convertingTableFilter === "sample" ? (value) => { setRecordStatus(value); resetPage(); } : undefined}
           searchPlaceholder="Search Sample Number, customer, or product..."
         />
-      ) : queueTableFilters ? null : <ProcessSummary icon={icon} language={summaryLanguage} />}
+      ) : <ProcessSummary icon={icon} language={summaryLanguage} />}
 
       {hasRecordFilterCards ? (
         <RecordFilterCards
@@ -309,10 +351,10 @@ export function WorkflowStageView({
       </OrderCard>
 
       {displayedHistoryOrder ? (
-        <ProjectHistoryModal order={displayedHistoryOrder} onClose={() => setHistoryOrder(null)} onEditProject={stage === "offset-prepress" && displayedHistoryOrder.workflow.currentStatus !== "cancelled"
+        <ProjectHistoryModal order={displayedHistoryOrder} closingStage={detailEditOnly ? stage : undefined} onClose={() => setHistoryOrder(null)} onEditProject={stage === "offset-prepress" && displayedHistoryOrder.workflow.currentStatus !== "cancelled"
           ? (values) => editProject(displayedHistoryOrder.id, values, "offset-prepress") : undefined} onEditPreparation={canEditClosingOrder ? () => {
           const current = orders.find((order) => order.id === displayedHistoryOrder.id);
-          if (!current || current.stage !== stage || current.workflow.currentStatus === "cancelled" || current.workflow.currentStatus === "completed") return;
+          if (!current || !canEditClosingStage(current, stage)) return;
           setHistoryOrder(null);
           setEditingOrder(current);
         } : canRequestPreparationEdit ? () => {

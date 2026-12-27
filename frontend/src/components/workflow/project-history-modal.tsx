@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { englishOffsetLabel } from "@/lib/offset-labels";
 import { offsetHandoffStatus } from "@/lib/offset-handoff-status";
-import type { Order, ProcessHistoryRecord, ProjectFormValues, StandaloneRequirementKind } from "@/types/order";
+import type { Order, ProcessHistoryRecord, ProjectFormValues, StandaloneRequirementKind, WorkflowStage } from "@/types/order";
 import { SampleDecisionDetails } from "./sample-decision-details";
 import { ReadyToSubmitDetails } from "./ready-to-submit-details";
 import { FaReportDetails } from "./fa-report-details";
@@ -26,6 +26,8 @@ import type { SampleAttachmentInput } from "@/types/order";
 
 export type ProjectHistoryModalProps = {
   order: Order;
+  closingStage?: WorkflowStage;
+  onReactivateFaReport?: (expectedUpdatedAt: string) => string;
   onClose: () => void;
   onAttachSampleFile?: (attachment: SampleAttachmentInput, expectedUpdatedAt: string) => string;
   onEditProject?: (values: ProjectFormValues) => string;
@@ -96,12 +98,12 @@ function historyChange(record: ProcessHistoryRecord) {
 }
 
 /** Shared audit detail for records after they move beyond Incoming Design. */
-export function ProjectHistoryModal({ order, onClose, onAttachSampleFile, onEditProject, onEditPreparation, onToolingDraftSaved, onPreparationUpdated, offsetPreparationDetails, requirementKind, materialRequest = false, sampleProgress = false, archiveDetails = false, offsetDetails = false, showOffsetPrepressPreparation = false }: ProjectHistoryModalProps) {
+export function ProjectHistoryModal({ order, closingStage, onReactivateFaReport, onClose, onAttachSampleFile, onEditProject, onEditPreparation, onToolingDraftSaved, onPreparationUpdated, offsetPreparationDetails, requirementKind, materialRequest = false, sampleProgress = false, archiveDetails = false, offsetDetails = false, showOffsetPrepressPreparation = false }: ProjectHistoryModalProps) {
   const titleId = useId();
   const [isEditingProject, setIsEditingProject] = useState(false);
   const qcDetails = order.stage === "quality-control" && !archiveDetails && !requirementKind && !materialRequest && !sampleProgress && !offsetDetails;
-  const faDetails = order.stage === "fa-report" && !archiveDetails && !requirementKind && !materialRequest && !sampleProgress && !offsetDetails;
-  const readyDetails = order.stage === "submit-sample" && !archiveDetails && !requirementKind && !materialRequest && !sampleProgress && !offsetDetails;
+  const faDetails = (closingStage ?? order.stage) === "fa-report" && !archiveDetails && !requirementKind && !materialRequest && !sampleProgress && !offsetDetails;
+  const readyDetails = (closingStage ?? order.stage) === "submit-sample" && !archiveDetails && !requirementKind && !materialRequest && !sampleProgress && !offsetDetails;
   const decisionDetails = order.stage === "sample-completed" && !archiveDetails && !requirementKind && !materialRequest && !sampleProgress && !offsetDetails;
   const prepressDetails = Boolean(offsetDetails && (order.stage === "offset-prepress" || showOffsetPrepressPreparation));
   const offsetMaterialDetails = order.workflow.preparationType === "offset" &&
@@ -110,8 +112,8 @@ export function ProjectHistoryModal({ order, onClose, onAttachSampleFile, onEdit
   const offsetVarnishDetails = Boolean(offsetDetails && (offsetPreparationDetails === "varnish" || (!offsetPreparationDetails && order.stage === "offset-varnish")));
   const offsetPressDetails = Boolean(offsetDetails && (offsetPreparationDetails === "printing" || order.stage === "offset-press"));
   const offsetQcDetails = order.workflow.preparationType === "offset" && order.stage === "quality-control" && !archiveDetails;
-  const offsetFaDetails = order.workflow.preparationType === "offset" && order.stage === "fa-report" && !archiveDetails;
-  const offsetReadyDetails = order.workflow.preparationType === "offset" && order.stage === "submit-sample" && !archiveDetails;
+  const offsetFaDetails = order.workflow.preparationType === "offset" && (closingStage ?? order.stage) === "fa-report" && !archiveDetails;
+  const offsetReadyDetails = order.workflow.preparationType === "offset" && (closingStage ?? order.stage) === "submit-sample" && !archiveDetails;
   const offsetDecisionDetails = order.workflow.preparationType === "offset" && order.stage === "sample-completed" && !archiveDetails;
   const offsetArchiveDetails = archiveDetails && order.workflow.preparationType === "offset";
   const standardOffsetDetails = prepressDetails || offsetMaterialDetails || offsetPlateDetails || offsetVarnishDetails || offsetPressDetails || offsetQcDetails || offsetFaDetails || offsetReadyDetails || offsetDecisionDetails || offsetArchiveDetails;
@@ -140,7 +142,7 @@ export function ProjectHistoryModal({ order, onClose, onAttachSampleFile, onEdit
       }}
     >
       <section
-        className={`modal-dialog history-dialog${requirementKind || materialRequest || sampleProgress || archiveDetails || offsetDetails || standardOffsetDetails || order.stage === "quality-control" || order.stage === "fa-report" || order.stage === "submit-sample" || order.stage === "sample-completed" ? " incoming-detail-dialog" : ""}${offsetDetails && !standardOffsetDetails ? " archive-detail-dialog" : ""}${offsetDetails && !standardOffsetDetails ? " offset-detail-dialog" : ""}`}
+        className={`modal-dialog history-dialog${requirementKind || materialRequest || sampleProgress || archiveDetails || offsetDetails || standardOffsetDetails || faDetails || readyDetails || order.stage === "quality-control" || order.stage === "fa-report" || order.stage === "submit-sample" || order.stage === "sample-completed" ? " incoming-detail-dialog" : ""}${offsetDetails && !standardOffsetDetails ? " archive-detail-dialog" : ""}${offsetDetails && !standardOffsetDetails ? " offset-detail-dialog" : ""}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -196,7 +198,7 @@ export function ProjectHistoryModal({ order, onClose, onAttachSampleFile, onEdit
           {(archiveDetails && order.workflow.preparationType !== "offset") || sampleProgress || (order.requirementBranch && !archiveDetails && !offsetDetails && !requirementKind && !materialRequest) ? <SampleProgressDetails order={order} fullProjectInformation={archiveDetails} /> : null}
 
           {archiveDetails || order.stage === "fa-report" || order.stage === "submit-sample" || order.stage === "sample-completed" ? <QcCheckingDetails order={order} /> : null}
-          {archiveDetails || order.stage === "submit-sample" || order.stage === "sample-completed" ? <FaReportDetails order={order} /> : null}
+          {archiveDetails || order.stage === "submit-sample" || order.stage === "sample-completed" ? <FaReportDetails order={order} onReactivate={archiveDetails ? onReactivateFaReport : undefined} /> : null}
           {archiveDetails || order.stage === "sample-completed" ? <ReadyToSubmitDetails order={order} /> : null}
           {archiveDetails ? <SampleDecisionDetails order={order} /> : null}
           </>}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 export const DEFAULT_TABLE_PAGE_SIZE = 7;
 
@@ -19,9 +19,7 @@ export function useTablePagination<Item>(
     [items, safePageSize, start],
   );
 
-  useEffect(() => {
-    setPage((current) => Math.min(Math.max(1, current), pageCount));
-  }, [pageCount]);
+  if (page !== currentPage) setPage(currentPage);
 
   const goToPage = useCallback(
     (nextPage: number) => {

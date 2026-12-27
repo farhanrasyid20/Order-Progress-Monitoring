@@ -480,9 +480,34 @@ export type WorkflowStage =
 export type SampleAttachmentInput = { name: string; size: number; mimeType: string; base64: string };
 export type SampleAttachment = SampleAttachmentInput & { uploadedAt: string; uploadedBy: string };
 
+export type FaReturnStatus = "Pending" | "Returned" | "Not return";
+export type FaAttachment = Omit<SampleAttachmentInput, "base64"> & { id: string };
+export type FaAttachmentInput = SampleAttachmentInput & { id: string };
+export type FaReportValues = {
+  iibPartCode: string;
+  numberFa: string;
+  submissionDate: string;
+  submissionStatus: "Submitted";
+  pic: string;
+  returnStatus: FaReturnStatus;
+  returnDate: string | null;
+  picCustomer: string;
+  notes: string;
+};
+export type FaReportRecord = FaReportValues & {
+  attachments: FaAttachment[];
+  fileBatchId?: string;
+  /** Compatibility with a previously embedded single file, if present. */
+  attachment?: SampleAttachmentInput;
+  recordedAt: string;
+  updatedBy: string;
+};
+
 export type OffsetPrintingStatuses = { printing: "Waiting" | "Done"; glue: "Waiting" | "Done"; finishing: "Waiting" | "Done"; diecut: "Waiting" | "Done" };
 
 export type Order = {
+  faReport?: FaReportRecord;
+  finishing?: { faCompleted: boolean; sampleSubmitted: boolean; faUpdateOnly?: boolean };
   offsetPrinting?: { statuses: OffsetPrintingStatuses; notes: string; recordedAt: string; updatedBy: string };
   /** Snapshots captured before QC sends a project back for correction. */
   qcRevisions?: { target: WorkflowStage; label: string; date: string; user: string; notes: string; previousData: unknown; source?: "qc" | "sample-decision" }[];

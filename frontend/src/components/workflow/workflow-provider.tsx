@@ -15,6 +15,8 @@ import { canCancelProject } from "@/lib/active-project";
 import { offsetPrintingDone, validOffsetPrintingStatuses, waitingOffsetPrinting } from "@/lib/offset-printing";
 import { qcRevisionPreviousData, qcRevisionTargets } from "@/lib/qc-revision";
 import { validateSampleAttachment } from "@/lib/sample-attachment";
+import { canEditClosingStage, canManageFaReport, canReactivateFaReport, faAttachmentMetadata, isFaUpdateOnly, isFinishing, normalizeFaReport, validFaDate, validateFaReport } from "@/lib/fa-report";
+import { cleanupFaFiles, loadFaFiles, saveFaFileBatch } from "@/lib/fa-report-storage";
 import { orders as initialOrders } from "@/data/orders";
 import { canUpdateDrawingStatus } from "@/lib/permissions";
 import { drawingStatusOptions, getDrawingStatus } from "@/lib/drawing-status";
@@ -71,6 +73,8 @@ import type {
   MaterialRequestValues,
   SampleProgressValues,
   SampleAttachmentInput,
+  FaAttachmentInput,
+  FaReportValues,
   Order,
   OrderFormValues,
   OrderStatusTone,
@@ -253,7 +257,6 @@ const nextWorkflowStage: Partial<Record<WorkflowStage, WorkflowStage>> = {
   "material-request": "sample-progress",
   "sample-progress": "quality-control",
   "quality-control": "fa-report",
-  "fa-report": "submit-sample",
 
   "order-production": "completed",
 };
@@ -330,7 +333,9 @@ export type WorkflowOrdersContextValue = {
   returnQcRevision: (projectId: string, targets: WorkflowStage | readonly WorkflowStage[], notes: string, expectedUpdatedAt: string) => string;
   returnSampleRevision: (projectId: string, targets: WorkflowStage | readonly WorkflowStage[], notes: string, expectedUpdatedAt: string, attachment?: SampleAttachmentInput) => string;
   addArchivedSampleAttachment: (projectId: string, attachment: SampleAttachmentInput, expectedUpdatedAt: string) => string;
-  submitSample: (orderNo: string, submittedDate: string) => void;
+  saveFaReport: (projectId: string, values: FaReportValues, files: FaAttachmentInput[], expectedUpdatedAt: string) => Promise<string>;
+  reactivateFaReport: (projectId: string, expectedUpdatedAt: string) => string;
+  submitSample: (orderNo: string, submittedDate: string, expectedUpdatedAt?: string) => Promise<string>;
   advanceOrder: (orderNo: string, values?: Partial<OrderFormValues>, sample?: SampleProgressValues) => void;
   moveOrderToStage: (
     orderNo: string,
@@ -976,6 +981,7 @@ function moveToStageWithActor(
       currentStatus: currentStatusForQueue(stage, status),
       progress: details.progress,
     },
+    ...(stage === "fa-report" && order.stage === "quality-control" ? { finishing: { faCompleted: false, sampleSubmitted: false } } : {}),
     ...(stage === "quality-control" ? { qcRevisionTarget: undefined, qcRevisionTargets: undefined } : {}),
     processHistory: [
       ...order.processHistory,
@@ -1032,6 +1038,7 @@ export function normalizePersistedOrder(order: Order): Order {
 
   return {
     ...order,
+    ...(order.faReport ? { faReport: normalizeFaReport(order.faReport) } : {}),
     toolingOrders: (order.toolingOrders ?? []).map((record) => ({ ...record, status: normalizePreparationOrderStatus(record.status) })),
     rubberOrders: (order.rubberOrders ?? []).map((record) => ({ ...record, status: normalizePreparationOrderStatus(record.status) })),
     materialRequests: order.materialRequests ?? [],
@@ -1123,6 +1130,11 @@ function readPersistedOrders(saved: string): Order[] {
   );
 }
 
+function readFaReferenceOrders(fallback: readonly Order[]) {
+  const saved = window.localStorage.getItem(ordersStorageKey);
+  return saved === null ? fallback : readPersistedOrders(saved);
+}
+
 /**
  * Browser-persisted prototype state. New records use the nested Project model, while the flat
  * display fields keep the existing dashboard and queue UI working unchanged.
@@ -1203,6 +1215,7 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
         publishOrders(latestOrders.current);
       }
       lastStoredOrders.current = saved;
+      void cleanupFaFiles(() => readFaReferenceOrders(latestOrders.current)).catch(() => { /* Retry on a later open or FA save. */ });
     } catch {
       // Do not mark unreadable data as a writable baseline.
       lastStoredOrders.current = undefined;
@@ -2503,29 +2516,92 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
       return current.map((item) => item.id === projectId ? updated : item);
     }, "Sample file", projectId), [attachSampleFile, commitOrders]);
 
-  const submitSample = useCallback((orderNo: string, submittedDate: string) => {
-    const parsed = new Date(submittedDate + "T00:00:00Z");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(submittedDate) || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== submittedDate) return;
-    setOrders((current) => current.map((order) => {
-      if (!matchesOrder(order, orderNo) || order.stage !== "submit-sample" || order.workflow.currentStatus === "cancelled") return order;
-      return moveToStage(appendHistory({
-        ...order,
-        sampleSubmissions: [...(order.sampleSubmissions ?? []), { submittedDate, recordedAt: new Date().toISOString() }],
-      }, {
-        process: "sample_submitted", status: "submitted", user: currentUserName,
-        changeSummary: "Sample submitted on " + displayDate(submittedDate) + ".",
-        remark: "Submission date: " + submittedDate,
-      }), "sample-completed");
-    }));
-  }, [currentUserName, moveToStage, setOrders]);
+  const reactivateFaReport = useCallback((projectId: string, expectedUpdatedAt: string) => {
+    if (!canManageFaReport(currentUserRole)) return "You cannot reactivate FA Reports.";
+    return commitOrders((current) => {
+      const order = current.find((item) => item.id === projectId);
+      if (!order || !canReactivateFaReport(order) || order.updatedAt !== expectedUpdatedAt) return "This FA Report is no longer eligible for reactivation.";
+      const updated = appendHistory({ ...order, finishing: { faCompleted: false, sampleSubmitted: false, ...order.finishing, faUpdateOnly: true } }, {
+        process: "fa_report_reactivated", stage: "fa-report", status: "updated", user: currentUserName,
+        changeSummary: "FA Report reopened for document update.", remark: "",
+      });
+      return current.map((item) => item.id === projectId ? { ...updated, updatedAt: order.updatedAt } : item);
+    }, "FA Report reactivation", projectId);
+  }, [commitOrders, currentUserName, currentUserRole]);
+
+  const saveFaReport = useCallback<WorkflowOrdersContextValue["saveFaReport"]>(async (projectId, values, files, expectedUpdatedAt) => {
+    if (!canManageFaReport(currentUserRole)) return "You cannot edit FA Reports.";
+    const baseline = latestOrders.current.find((item) => item.id === projectId);
+    if (!baseline || !canEditClosingStage(baseline, "fa-report") || baseline.updatedAt !== expectedUpdatedAt) return "This FA Report changed or is locked. Reopen the form.";
+    const updateOnly = isFaUpdateOnly(baseline);
+    const validation = validateFaReport(values, files, updateOnly);
+    if (validation) return validation;
+    const normalized: FaReportValues = {
+      iibPartCode: values.iibPartCode.trim(), numberFa: values.numberFa.trim(), submissionDate: values.submissionDate,
+      submissionStatus: values.submissionStatus, pic: values.pic.trim(), returnStatus: values.returnStatus,
+      returnDate: values.returnStatus === "Returned" ? values.returnDate : null,
+      picCustomer: values.picCustomer.trim(), notes: values.notes.trim(),
+    };
+    const activeFiles = files.map((file) => ({ ...file }));
+    if (baseline.faReport && !updateOnly && normalized.returnStatus === "Pending") {
+      const { attachments: previousAttachments, fileBatchId, attachment, recordedAt, updatedBy, ...previousValues } = baseline.faReport;
+      // An unchanged Pending save is a no-op, including its history and file batch.
+      if (JSON.stringify(previousValues) === JSON.stringify(normalized) && JSON.stringify(previousAttachments) === JSON.stringify(faAttachmentMetadata(activeFiles))) {
+        try {
+          const saved = await loadFaFiles({ ...previousValues, attachments: previousAttachments, fileBatchId, attachment, recordedAt, updatedBy });
+          if (JSON.stringify(saved) === JSON.stringify(activeFiles) && latestOrders.current.find((item) => item.id === projectId) === baseline) return commitOrders((current) => current, "FA Report", projectId);
+        } catch { /* A new validated batch can repair a missing previous batch. */ }
+      }
+    }
+    try { return await saveFaFileBatch(activeFiles, (batchId) => commitOrders((current) => {
+      const order = current.find((item) => item.id === projectId);
+      if (!order || order !== baseline || !canEditClosingStage(order, "fa-report")) return "Project data changed. Reopen the form and try again.";
+      const timestamp = new Date().toISOString();
+      const faCompleted = normalized.returnStatus !== "Pending";
+      const sampleSubmitted = order.finishing?.sampleSubmitted ?? false;
+      const updated = appendHistory({ ...order,
+        faReport: { ...normalized, attachments: faAttachmentMetadata(activeFiles), fileBatchId: batchId, recordedAt: timestamp, updatedBy: currentUserName },
+        finishing: { faCompleted, sampleSubmitted, faUpdateOnly: false },
+      }, { process: "fa_report_updated", stage: "fa-report", status: normalized.returnStatus, pic: normalized.pic, user: currentUserName,
+        changeSummary: updateOnly ? "Archived FA Report updated." : "FA Report saved.", remark: normalized.notes }, timestamp);
+      const next = updateOnly ? { ...updated, updatedAt: order.updatedAt } : faCompleted && sampleSubmitted ? moveToStage(updated, "sample-completed") : updated;
+      return current.map((item) => item.id === projectId ? next : item);
+    }, "FA Report", projectId), () => readFaReferenceOrders(latestOrders.current)); }
+    catch { return "FA Report file storage is unavailable. Please try again."; }
+  }, [commitOrders, currentUserName, currentUserRole, moveToStage]);
+
+  const submitSample = useCallback<WorkflowOrdersContextValue["submitSample"]>(async (orderNo, submittedDate, expectedUpdatedAt) => {
+    if (!canManageFaReport(currentUserRole)) return "You cannot submit samples.";
+    if (!validFaDate(submittedDate)) return "Enter a valid Submission Date.";
+    const baseline = latestOrders.current.find((item) => matchesOrder(item, orderNo));
+    if (!baseline || !canEditClosingStage(baseline, "submit-sample") || (expectedUpdatedAt && baseline.updatedAt !== expectedUpdatedAt)) return "This sample submission changed or is locked.";
+    const faCompleted = baseline.finishing?.faCompleted ?? false;
+    if (faCompleted) {
+      try {
+        const files = await loadFaFiles(baseline.faReport);
+        if (!baseline.faReport || baseline.faReport.returnStatus === "Pending" || validateFaReport(baseline.faReport, files, false)) return "A valid completed FA Report is required.";
+      } catch { return "FA Report files could not be verified."; }
+    }
+    return commitOrders((current) => {
+      const order = current.find((item) => item.id === baseline.id);
+      if (!order || order !== baseline || !canEditClosingStage(order, "submit-sample")) return "Project data changed. Reopen the form and try again.";
+      const timestamp = new Date().toISOString();
+      const updated = appendHistory({ ...order,
+        finishing: { faCompleted, sampleSubmitted: true },
+        sampleSubmissions: [...(order.sampleSubmissions ?? []), { submittedDate, recordedAt: timestamp }],
+      }, { process: "sample_submitted", stage: "submit-sample", status: "submitted", user: currentUserName,
+        changeSummary: "Sample submitted on " + displayDate(submittedDate) + ".", remark: "Submission date: " + submittedDate }, timestamp);
+      return current.map((item) => item.id === order.id ? faCompleted ? moveToStage(updated, "sample-completed") : updated : item);
+    }, "Sample submission", baseline.id);
+  }, [commitOrders, currentUserName, currentUserRole, moveToStage]);
 
   const advanceOrder = useCallback(
     (orderNo: string, values: Partial<OrderFormValues> = {}, sample?: SampleProgressValues) => {
       setOrders((currentOrders) =>
         currentOrders.map((order) => {
-          if (!matchesOrder(order, orderNo) || order.workflow.currentStatus === "cancelled" ||
+          if (!matchesOrder(order, orderNo) || isFinishing(order) || order.workflow.currentStatus === "completed" || order.workflow.currentStatus === "cancelled" ||
               (order.workflow.preparationType === "offset" &&
-                (order.workflow.currentStatus === "completed" || !["quality-control", "fa-report", "order-production"].includes(order.stage)))) {
+                !["quality-control", "order-production"].includes(order.stage))) {
             return order;
           }
 
@@ -2570,10 +2646,10 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
       stage: WorkflowStage,
       values: Partial<OrderFormValues> = {},
     ) => {
-      if (isOffsetWorkflowStage(stage)) return;
+      if (isOffsetWorkflowStage(stage) || ["fa-report", "submit-sample", "sample-completed"].includes(stage)) return;
       setOrders((currentOrders) =>
         currentOrders.map((order) =>
-          matchesOrder(order, orderNo) && order.workflow.currentStatus !== "cancelled" &&
+          matchesOrder(order, orderNo) && !isFinishing(order) && order.workflow.currentStatus !== "completed" && order.workflow.currentStatus !== "cancelled" &&
             order.workflow.preparationType !== "offset"
             ? moveToStage(
               hasOrderValues(values)
@@ -2631,6 +2707,8 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
       returnQcRevision,
       returnSampleRevision,
       addArchivedSampleAttachment,
+      saveFaReport,
+      reactivateFaReport,
       submitSample,
       advanceOrder,
       moveOrderToStage,
@@ -2644,6 +2722,8 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
       returnQcRevision,
       returnSampleRevision,
       addArchivedSampleAttachment,
+      saveFaReport,
+      reactivateFaReport,
       submitSample,
       advanceOrder,
       cancelIncomingProject,

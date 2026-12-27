@@ -16,7 +16,15 @@ function OffsetContinueConfirmation({ onCancel, onConfirm, message, title, close
   const titleId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const [error, setError] = useState("");
-  useEffect(() => { dialog.current?.showModal(); }, []);
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    // React can replay effects while the native dialog still has its open attribute.
+    // Close that state before opening the dialog modally again.
+    if (element.open) element.close();
+    element.showModal();
+    return () => { if (element.open) element.close(); };
+  }, []);
   const dismiss = () => {
     if (!dialog.current?.open) return;
     dialog.current.close();

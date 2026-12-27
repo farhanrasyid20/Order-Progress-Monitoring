@@ -1,6 +1,8 @@
 ﻿import { matchesProjectVisibility } from "@/lib/active-project";
 import { internToolingQueue } from "@/lib/intern-tooling";
 import { workflowQueueOrders } from "@/lib/workflow-queues";
+import { isClosingQueueStage } from "@/lib/closing-queue";
+import { canEditClosingStage } from "@/lib/fa-report";
 import type { Order, WorkflowStage } from "@/types/order";
 
 const queueStages: Record<string, WorkflowStage> = {
@@ -24,7 +26,8 @@ export function sidebarProjectCounts(orders: readonly Order[], intern: boolean):
   const counts: Record<string, number> = { "/orders": orders.filter((order) => matchesProjectVisibility(order, "active")).length };
   for (const [href, stage] of Object.entries(queueStages)) {
     const queue = intern && stage === "tooling-progress" ? internToolingQueue(orders) : workflowQueueOrders(orders, stage);
-    counts[href] = new Set(queue.map((order) => order.id)).size;
+    const activeQueue = isClosingQueueStage(stage) ? queue.filter((order) => canEditClosingStage(order, stage)) : queue;
+    counts[href] = new Set(activeQueue.map((order) => order.id)).size;
   }
   return counts;
 }

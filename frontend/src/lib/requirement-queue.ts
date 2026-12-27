@@ -91,24 +91,24 @@ export function isCombinedRequirement(order?: Order) {
 }
 
 export function hasParallelPreparation(order: Order) {
-  // The shared plan also supports MI alone; Tooling and Rubber are optional.
+  // By Design requires only MI; By Production can also select Tooling and Rubber.
   return !order.requirementBranch && !order.id.startsWith("standalone-") && order.workflow.preparationType === "converting" &&
-    order.workflow.convertingRoute === "by_production" && order.workflow.materialRequested;
+    (order.workflow.convertingRoute === "by_design" || order.workflow.convertingRoute === "by_production") && order.workflow.materialRequested;
 }
 
 export function isParallelPreparationPending(order: Order) {
   return hasParallelPreparation(order) && order.workflow.currentStatus !== "cancelled" &&
     order.workflow.currentStatus !== "completed" && [
-      "design-progress", "review-approval", "converting-production", "tooling-progress",
+      "design-progress", "review-approval", "converting-design", "converting-production", "tooling-progress",
       "rubber-order-setting", "material-request",
     ].includes(order.stage);
 }
 
 export function isParallelPreparationComplete(order: Order) {
   return hasParallelPreparation(order) && Boolean(order.workflow.materialReady) &&
-    selectedPreparationOrders(order).every((kind) => kind === "tooling"
+    (order.workflow.convertingRoute === "by_design" || selectedPreparationOrders(order).every((kind) => kind === "tooling"
       ? order.workflow.toolingReady && order.workflow.toolingForwarded
-      : order.workflow.rubberReady && order.workflow.rubberForwarded);
+      : order.workflow.rubberReady && order.workflow.rubberForwarded));
 }
 
 export function isInRequirementQueue(order: Order, kind: StandaloneRequirementKind) {

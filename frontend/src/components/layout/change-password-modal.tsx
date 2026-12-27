@@ -68,7 +68,7 @@ export function ChangePasswordModal({ onClose }: { onClose: () => void }) {
       if (event.target === event.currentTarget) onClose();
     }}>
       <section ref={dialogRef} className="modal-dialog change-password-dialog" role="dialog"
-        aria-modal="true" aria-labelledby={titleId} aria-describedby={noticeId}>
+        aria-modal="true" aria-labelledby={titleId} aria-describedby={error ? noticeId : undefined}>
         <header className="modal-header">
           <div><h2 id={titleId}>Change Password</h2><p>Perbarui password akun kamu.</p></div>
           <button type="button" className="modal-close" aria-label="Tutup modal" onClick={onClose}>
@@ -91,6 +91,7 @@ export function ChangePasswordModal({ onClose }: { onClose: () => void }) {
                 value={confirmation} onChange={(event) => { setConfirmation(event.target.value); setError(""); }} />
             </label>
           </div>
+          {error ? <p id={noticeId} className="project-form-error" role="alert">{error}</p> : null}
           <div className="modal-actions">
             <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
             <Button type="submit">Change Password</Button>

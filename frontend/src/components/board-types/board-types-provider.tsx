@@ -48,13 +48,18 @@ export function BoardTypesProvider({ children }: { children: ReactNode }) {
   const canManageBoardTypes = user?.role === "Superadmin";
 
   useEffect(() => {
-    try {
-      const saved: unknown = JSON.parse(window.localStorage.getItem(storageKey) ?? "null");
-      if (Array.isArray(saved) && saved.every(validBoardType)) setBoardTypes(saved);
-    } catch {
-      // Default board types remain available if local storage cannot be read.
-    }
-    setReady(true);
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      try {
+        const saved: unknown = JSON.parse(window.localStorage.getItem(storageKey) ?? "null");
+        if (Array.isArray(saved) && saved.every(validBoardType)) setBoardTypes(saved);
+      } catch {
+        // Default board types remain available if local storage cannot be read.
+      }
+      setReady(true);
+    });
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {

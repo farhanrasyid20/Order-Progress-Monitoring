@@ -7,16 +7,16 @@ const ts = require("typescript");
 
 function load(filename, cache = new Map()) {
   if (cache.has(filename)) return cache.get(filename).exports;
-  const module = { exports: {} };
-  cache.set(filename, module);
+  const loadedModule = { exports: {} };
+  cache.set(filename, loadedModule);
   const code = ts.transpileModule(fs.readFileSync(filename, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const localRequire = (name) => {
     if (!name.startsWith("@/") && !name.startsWith(".")) return require(name);
     const base = name.startsWith("@/") ? path.resolve(__dirname, "../src", name.slice(2)) : path.resolve(path.dirname(filename), name);
     return load([base, base + ".ts", base + ".tsx"].find((file) => fs.existsSync(file) && fs.statSync(file).isFile()), cache);
   };
-  new Function("require", "module", "exports", code)(localRequire, module, module.exports);
-  return module.exports;
+  new Function("require", "module", "exports", code)(localRequire, loadedModule, loadedModule.exports);
+  return loadedModule.exports;
 }
 const { projectNotifications } = load(path.resolve(__dirname, "../src/lib/project-notifications.ts"));
 const record = (process, date, stage) => ({ process, stage, date, status: "updated", user: "User", remark: "", changeSummary: process + " saved" });
