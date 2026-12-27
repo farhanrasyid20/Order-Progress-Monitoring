@@ -15,6 +15,7 @@ import { convertingRequirementEditError, hasConvertingRequirementCompletion } fr
 import { workflowQueueOrders } from "@/lib/workflow-queues";
 import { canEditClosingStage } from "@/lib/fa-report";
 import { closingFaReturnStatus, closingProcessStatus, closingTableOrders, isClosingQueueStage, type ClosingQueueStage } from "@/lib/closing-queue";
+import { buildClosingExportReport } from "@/lib/closing-export";
 import { PreparationSaveDialog } from "@/app/offset/components/offset-continue-confirmation";
 import { isOffsetQueueCompleted, isOffsetQueueStage } from "@/lib/offset-queue";
 import { canEditOffsetVarnish, hasValidOffsetVarnishCompletion } from "@/lib/offset-preparation";
@@ -73,7 +74,7 @@ function closingTableFilters(stage: ClosingQueueStage): QueueTableFilterConfig {
       stage === "fa-report" ? {
         key: "returnStatus", label: "Return Status",
         valuesFor: () => ["Pending", "Returned", "Not return"], preserveOrder: true,
-        defaultValue: "Pending", allowAll: false,
+        defaultValue: "Pending", allowAll: true,
         matches: (order, value) => closingFaReturnStatus(order) === value,
       } : {
         key: "projectStatus", label: "Project Status",
@@ -226,8 +227,8 @@ export function WorkflowStageView({
   }, [completedOrderIds, convertingTableFilter, pic, query, queueFilterValues, queueOrders, tableFilters, recordStatus]);
   const pagination = useTablePagination(filteredQueueOrders);
   const exportReport = useMemo(
-    () => dateRangeExport ? dateRangeExport(orders) : null,
-    [dateRangeExport, orders],
+    () => closingStage ? buildClosingExportReport(filteredQueueOrders, closingStage) : dateRangeExport ? dateRangeExport(orders) : null,
+    [closingStage, dateRangeExport, filteredQueueOrders, orders],
   );
   const resetPage = pagination.resetPage;
   const hasRecordFilterCards = Boolean(convertingTableFilter && convertingTableFilter !== "sample");
@@ -322,7 +323,7 @@ export function WorkflowStageView({
       <OrderCard
         title={queueTitle}
         subtitle={queueCopy}
-        action={exportReport ? <DateRangeExportControls report={exportReport} /> : undefined}
+        action={exportReport ? <DateRangeExportControls report={exportReport} format={closingStage ? "xlsx" : "csv"} optionalDates={Boolean(closingStage)} /> : undefined}
       >
         <OrderTable
           orders={pagination.pageItems}

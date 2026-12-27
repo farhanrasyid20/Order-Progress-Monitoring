@@ -10,6 +10,8 @@ import { useWorkflowOrders } from "@/components/workflow/workflow-provider";
 import { OrderFilters } from "@/app/orders/components/order-filters";
 import type { Order } from "@/types/order";
 import { canManageFaReport } from "@/lib/fa-report";
+import { buildClosingExportReport } from "@/lib/closing-export";
+import { DateRangeExportControls } from "@/components/ui/date-range-export-controls";
 
 /** Read-only archive of projects closed from the workflow. */
 export function HistoryArchiveView() {
@@ -43,6 +45,7 @@ export function HistoryArchiveView() {
     );
   }, [archivedOrders, query, pic, status]);
   const pagination = useTablePagination(filteredOrders);
+  const exportReport = useMemo(() => buildClosingExportReport(filteredOrders, "history-archive"), [filteredOrders]);
 
   return (
     <>
@@ -74,6 +77,7 @@ export function HistoryArchiveView() {
       <OrderCard
         title="Closed Projects"
         subtitle={`${filteredOrders.length} of ${archivedOrders.length} closed projects found`}
+        action={<DateRangeExportControls report={exportReport} format="xlsx" optionalDates />}
       >
         <OrderTable orders={pagination.pageItems} queueLayout onViewOrder={setHistoryOrder} />
         <TablePagination

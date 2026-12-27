@@ -135,7 +135,7 @@ test("closing queues edit from details only for an authorized active project", (
   const tableIds = () => find(renderFa(), "OrderTable").orders.map((order) => order.id);
   assert.deepEqual(tableIds(), ["pending", "production"]);
   assert.deepEqual(filterProps().controls[0].options, ["Designer A", "Designer B"]);
-  assert.equal(filterProps().controls[2].allowAll, false);
+  assert.equal(filterProps().controls[2].allowAll, true);
   filterProps().onValueChange("preparationType", "Converting");
   filterProps().onQueryChange("dEsIgNeR a");
   assert.deepEqual(tableIds(), ["pending", "production"]);
