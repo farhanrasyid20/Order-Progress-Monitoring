@@ -44,7 +44,7 @@ function sourceFile(relativePath) {
   return fs.readFileSync(path.resolve(sourceRoot, relativePath), "utf8");
 }
 
-const exporter = load(path.resolve(sourceRoot, "lib/date-range-export.ts"));
+const exporter = load(path.resolve(sourceRoot, "lib/export/date-range-export.ts"));
 
 function requirement(sequence, orderDate = "2026-09-15", status = "ordered") {
   return {
@@ -270,18 +270,18 @@ test("all five requested pages use the compact date-range export controls", () =
   assert.match(controls, /variant="secondary"/);
   assert.match(controls, /No records found for the selected date range/);
 
-  const ordersView = sourceFile("app/orders/components/orders-view.tsx");
+  const ordersView = sourceFile("app/(workspace)/orders/components/orders-view.tsx");
   assert.match(ordersView, /DateRangeExportControls/);
   assert.match(ordersView, /buildIncomingDesignExportReport\(orders\)/);
 
-  const stageView = sourceFile("components/workflow/workflow-stage-view.tsx");
+  const stageView = sourceFile("components/shared/workflow/views/workflow-stage-view.tsx");
   assert.match(stageView, /dateRangeExport/);
   assert.match(stageView, /dateRangeExport\(orders\)/);
   [
-    ["app/converting/components/tooling-progress-view.tsx", "buildToolingExportReport"],
-    ["app/converting/components/rubber-order-setting-view.tsx", "buildRubberExportReport"],
-    ["app/converting/components/material-request-view.tsx", "buildMaterialRequestExportReport"],
-    ["app/converting/components/sample-view.tsx", "buildSampleProgressExportReport"],
+    ["app/(workspace)/converting/components/tooling-progress-view.tsx", "buildToolingExportReport"],
+    ["app/(workspace)/converting/components/rubber-order-setting-view.tsx", "buildRubberExportReport"],
+    ["app/(workspace)/converting/components/material-request-view.tsx", "buildMaterialRequestExportReport"],
+    ["app/(workspace)/converting/components/sample-view.tsx", "buildSampleProgressExportReport"],
   ].forEach(([filename, builder]) => {
     const source = sourceFile(filename);
     assert.match(source, new RegExp(`dateRangeExport=\\{${builder}\\}`));

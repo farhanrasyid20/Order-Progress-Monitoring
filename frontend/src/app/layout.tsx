@@ -1,10 +1,10 @@
-import { UsersProvider } from "@/components/users/users-provider";
+import { UsersProvider } from "@/context/users-provider";
 import type { Metadata } from "next";
 import AppFrame from "@/components/layout/app-frame";
-import { IssuesProvider } from "@/components/issues/issue-provider";
-import { AuthProvider } from "@/components/auth/auth-provider";
-import { AuthenticatedWorkflowProvider } from "@/components/auth/authenticated-workflow-provider";
-import { BoardTypesProvider } from "@/components/board-types/board-types-provider";
+import { IssuesProvider } from "@/context/issue-provider";
+import { AuthProvider } from "@/context/auth-provider";
+import { AuthenticatedWorkflowProvider } from "@/context/authenticated-workflow-provider";
+import { BoardTypesProvider } from "@/context/board-types-provider";
 import "./globals.css";
 
 export const metadata: Metadata = {

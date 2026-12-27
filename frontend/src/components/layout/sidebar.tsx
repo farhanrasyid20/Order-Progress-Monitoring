@@ -1,12 +1,12 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useWorkflowOrders } from "@/components/workflow/workflow-provider";
-import { sidebarProjectCounts } from "@/lib/sidebar-project-counts";
+import { useWorkflowOrders } from "@/context/workflow-provider";
+import { sidebarProjectCounts } from "@/lib/workflow/shared/sidebar-project-counts";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useAuth } from "@/components/auth/auth-provider";
-import { canAccessPath } from "@/lib/auth";
+import { useAuth } from "@/context/auth-provider";
+import { canAccessPath } from "@/lib/auth/auth";
 import { Icon } from "@/components/ui/icon";
 import {
   closingNavigationItems,
@@ -14,7 +14,7 @@ import {
   systemNavigationItems,
   workflowNavigationGroups,
   workspaceNavigationItems,
-} from "@/lib/navigation";
+} from "@/lib/utils/navigation";
 
 export type SidebarProps = {
   open: boolean;

@@ -2,12 +2,12 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ChangePasswordModal } from "./change-password-modal";
+import { ChangePasswordModal } from "../auth/change-password-modal";
 import { Icon } from "@/components/ui/icon";
-import { useAuth } from "@/components/auth/auth-provider";
-import { useWorkflowOrders } from "@/components/workflow/workflow-provider";
-import { projectNotifications } from "@/lib/project-notifications";
-import { notificationStorageKey, parseReadNotifications, storeReadNotifications } from "@/lib/notification-read-storage";
+import { useAuth } from "@/context/auth-provider";
+import { useWorkflowOrders } from "@/context/workflow-provider";
+import { projectNotifications } from "@/lib/workflow/shared/project-notifications";
+import { notificationStorageKey, parseReadNotifications, storeReadNotifications } from "@/lib/storage/notification-read-storage";
 
 const notificationReadEvent = "cots:notification-read";
 const subscribeToReadNotifications = (callback: () => void) => {

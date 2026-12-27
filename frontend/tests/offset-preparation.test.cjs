@@ -68,7 +68,7 @@ test("closing queues edit from details only for an authorized active project", (
   const states = [];
   let cursor = 0;
   const mocks = new Map([
-    ["@/components/workflow/workflow-provider", { useWorkflowOrders: () => ({ orders }) }],
+    ["@/context/workflow-provider", { useWorkflowOrders: () => ({ orders }) }],
     ["react", {
       ...require("react"), useMemo: (factory) => factory(), useCallback: (callback) => callback, useEffect: () => {},
       useState(initial) {
@@ -78,7 +78,7 @@ test("closing queues edit from details only for an authorized active project", (
       },
     }],
   ]);
-  const { WorkflowStageView } = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/components/workflow/workflow-stage-view.tsx"), mocks);
+  const { WorkflowStageView } = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/components/shared/workflow/views/workflow-stage-view.tsx"), mocks);
   function find(node, component) {
     if (!node) return undefined;
     if (Array.isArray(node)) return node.map((child) => find(child, component)).find(Boolean);
@@ -205,7 +205,7 @@ function providerHarness(storage = memoryStorage()) {
       providerModuleSources.set(filename, source);
     }
     const localRequire = (specifier) => {
-      if (specifier === "@/lib/fa-report-storage") return faStorage;
+      if (specifier === "@/lib/storage/fa-report-storage") return faStorage;
       if (specifier === "react") return react;
       if (specifier.startsWith("@/") || specifier.startsWith(".")) {
         const base = specifier.startsWith("@/") ? path.resolve(__dirname, "../src", specifier.slice(2)) : path.resolve(path.dirname(filename), specifier);
@@ -219,7 +219,7 @@ function providerHarness(storage = memoryStorage()) {
     );
     return loadedModule.exports;
   };
-  const { WorkflowOrdersProvider } = load(path.resolve(__dirname, "../src/components/workflow/workflow-provider.tsx"));
+  const { WorkflowOrdersProvider } = load(path.resolve(__dirname, "../src/context/workflow-provider.tsx"));
   const api = (commitEffects = true, currentUserRole = "design") => {
     cursor = 0;
     effects = [];
@@ -242,7 +242,7 @@ function providerHarness(storage = memoryStorage()) {
   return { api, states, storage };
 }
 
-const readiness = loadTypeScript(path.resolve(__dirname, "../src/lib/offset-readiness.ts"));
+const readiness = loadTypeScript(path.resolve(__dirname, "../src/lib/workflow/workspace/offset/offset-readiness.ts"));
 
 function submitPlan(h, rows, toolingDraft, remark = "") {
   const api = h.api();
@@ -260,7 +260,7 @@ function saveStep(h, step, values, action = "draft", snapshot) {
 test("sample file appears within decision details when uploaded and stays above when missing", () => {
   const React = require("react");
   const { renderToStaticMarkup } = require("react-dom/server");
-  const { ProjectHistoryModal } = loadTypeScript(path.resolve(__dirname, "../src/components/workflow/project-history-modal.tsx"));
+  const { ProjectHistoryModal } = loadTypeScript(path.resolve(__dirname, "../src/components/shared/workflow/modals/project-history-modal.tsx"));
   const original = providerHarness().api().orders[0];
   const sampleAttachment = { name: "proof.pdf", base64: "SGVsbG8=", size: 5, mimeType: "application/pdf", uploadedBy: "Design", uploadedAt: "2026-11-30T00:00:00Z" };
   for (const preparationType of ["converting", "offset"]) {
@@ -285,7 +285,7 @@ test("sample file appears within decision details when uploaded and stays above 
 });
 
 test("Offset preparation helper retains project identity, one tooling draft, and deduplicates submitted branches", () => {
-  const preparation = loadTypeScript(path.resolve(__dirname, "../src/lib/offset-preparation.ts"));
+  const preparation = loadTypeScript(path.resolve(__dirname, "../src/lib/workflow/workspace/offset/offset-preparation.ts"));
   const toolingDraft = {
     mcNo: "MC-OFFSET-01", status: "ordered", grammage: "310 gsm", openWidth: "700", openLength: "1000",
     priority: "Hard", machine: "DC TMZ", orderDate: "2026-11-23", expectedDate: "2026-11-25", receivedDate: "", supplier: "", invoiceNumber: "", price: "", remark: "Draft only",
@@ -392,7 +392,7 @@ test("Offset preparation submits project-owned Tooling and Varnish records in pa
 });
 
 test("Offset Varnish submission persists and is projected to its queue independently of Material and Tooling", () => {
-  const preparation = loadTypeScript(path.resolve(__dirname, "../src/lib/offset-preparation.ts"));
+  const preparation = loadTypeScript(path.resolve(__dirname, "../src/lib/workflow/workspace/offset/offset-preparation.ts"));
   const h = providerHarness();
   submitPlan(h, ["varnish"], undefined, "Parallel varnish");
 
@@ -426,7 +426,7 @@ test("Details Prepress closes without submission and keeps Update validation and
   let cursor = 0;
   let closed = 0;
   const mocks = new Map([
-    ["./workflow-provider", { useOptionalWorkflowOrders: () => h.api() }],
+    ["../../../../context/workflow-provider", { useOptionalWorkflowOrders: () => h.api() }],
     ["react", {
       ...require("react"),
       useId: () => "prepress-details",
@@ -439,9 +439,9 @@ test("Details Prepress closes without submission and keeps Update validation and
     }],
   ]);
   const { OffsetPrepressPreparationDetails } = loadTypeScriptWithMocks(
-    path.resolve(__dirname, "../src/components/workflow/offset-prepress-preparation-details.tsx"), mocks,
+    path.resolve(__dirname, "../src/components/workspace/offset/prepress-preparation/offset-prepress-preparation-details.tsx"), mocks,
   );
-  const { ProjectHistoryModal } = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/components/workflow/project-history-modal.tsx"), mocks);
+  const { ProjectHistoryModal } = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/components/shared/workflow/modals/project-history-modal.tsx"), mocks);
   function find(node, predicate) {
     if (!node) return undefined;
     if (Array.isArray(node)) return node.map((child) => find(child, predicate)).find(Boolean);
@@ -490,10 +490,10 @@ test("Incoming Offset Details show the actual stage, fixed Next Preparation, and
   const h = providerHarness();
   const initial = h.api().orders[0];
   const mocks = new Map([
-    ["@/components/workflow/workflow-provider", { useWorkflowOrders: () => h.api() }],
-    ["@/components/board-types/board-types-provider", { useBoardTypes: () => ({ boardTypes: [] }) }],
+    ["@/context/workflow-provider", { useWorkflowOrders: () => h.api() }],
+    ["@/context/board-types-provider", { useBoardTypes: () => ({ boardTypes: [] }) }],
   ]);
-  const { OrderHistoryModal } = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/app/orders/components/order-history-modal.tsx"), mocks);
+  const { OrderHistoryModal } = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/app/(workspace)/orders/components/order-history-modal.tsx"), mocks);
   const summary = (order) => renderToStaticMarkup(React.createElement(OrderHistoryModal, { order, onClose() {} }));
   const blank = summary(initial);
   assert.match(blank, /<span>Next Preparation<\/span><input[^>]+readonly=""[^>]+value="Prepress"/i);
@@ -523,10 +523,10 @@ test("Incoming Offset Details show the actual stage, fixed Next Preparation, and
 test("Incoming Offset Cancel uses project cancellation even when Update is disabled", () => {
   const h = providerHarness();
   const mocks = new Map([
-    ["@/components/workflow/workflow-provider", { useWorkflowOrders: () => h.api() }],
+    ["@/context/workflow-provider", { useWorkflowOrders: () => h.api() }],
     ["react", { ...require("react"), useState: (initial) => [initial, () => {}] }],
   ]);
-  const { IncomingPreparationDetails } = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/app/orders/components/incoming-preparation-details.tsx"), mocks);
+  const { IncomingPreparationDetails } = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/app/(workspace)/orders/components/incoming-preparation-details.tsx"), mocks);
   function find(node, className) {
     if (!node) return undefined;
     if (Array.isArray(node)) return node.map((child) => find(child, className)).find(Boolean);
@@ -582,8 +582,8 @@ test("Details Prepress keeps the legacy Varnish fixture as monitoring only witho
   };
   const mocks = new Map([["@/data/orders", { orders: [fixture] }]]);
   const moduleCache = new Map();
-  const providerModule = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/components/workflow/workflow-provider.tsx"), mocks, moduleCache);
-  const detailsModule = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/components/workflow/offset-prepress-preparation-details.tsx"), mocks, moduleCache);
+  const providerModule = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/context/workflow-provider.tsx"), mocks, moduleCache);
+  const detailsModule = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/components/workspace/offset/prepress-preparation/offset-prepress-preparation-details.tsx"), mocks, moduleCache);
   const html = renderToStaticMarkup(React.createElement(
     providerModule.WorkflowOrdersProvider,
     { currentUserName: "Offset User" },
@@ -595,7 +595,7 @@ test("Details Prepress keeps the legacy Varnish fixture as monitoring only witho
 });
 
 test("Offset Varnish recovery restores only verified submissions without changing Material or Tooling", () => {
-  const { reconcileOffsetVarnishSubmission } = loadTypeScript(path.resolve(__dirname, "../src/components/workflow/workflow-provider.tsx"));
+  const { reconcileOffsetVarnishSubmission } = loadTypeScript(path.resolve(__dirname, "../src/context/workflow-provider.tsx"));
   const h = providerHarness();
   const toolingDraft = {
     mcNo: "MC-VARNISH-01", status: "ordered", grammage: "310 gsm", openWidth: "700", openLength: "1000",
@@ -659,8 +659,8 @@ function submittedVarnishHarness() {
   const harness = providerHarness();
   const id = harness.api().orders[0].id;
   submitPlan(harness, ["varnish"], undefined, "Prepress handoff");
-  const { offsetVarnishSnapshot } = loadTypeScript(path.resolve(__dirname, "../src/lib/offset-preparation.ts"));
-  const { preparationChecks } = loadTypeScript(path.resolve(__dirname, "../src/app/orders/components/incoming-orders-table.tsx"));
+  const { offsetVarnishSnapshot } = loadTypeScript(path.resolve(__dirname, "../src/lib/workflow/workspace/offset/offset-preparation.ts"));
+  const { preparationChecks } = loadTypeScript(path.resolve(__dirname, "../src/app/(workspace)/orders/components/incoming-orders-table.tsx"));
   const current = () => harness.api().orders[0];
   const save = (status, remark, action = "draft", snapshot = offsetVarnishSnapshot(current())) =>
     harness.api().saveOffsetVarnish(id, { status, remark }, action, snapshot);
@@ -816,10 +816,10 @@ test("Shared workflow persistence merges edits on different projects and rejects
 });
 
 test("Varnish UI keeps the existing fields and exposes Draft and Received-only Continue", () => {
-  const modalSource = fs.readFileSync(path.resolve(__dirname, "../src/app/offset/components/offset-varnish-modal.tsx"), "utf8");
+  const modalSource = fs.readFileSync(path.resolve(__dirname, "../src/app/(workspace)/offset/components/offset-varnish-modal.tsx"), "utf8");
   assert.match(modalSource, /<span>Coating Side<\/span>[^\n]+<\/label>\s*<label className="modal-field"><span>Varnish Status[^\n]+<\/label>\s*<label className="modal-field modal-field-full"><span>Remark/);
-  const detailsSource = fs.readFileSync(path.resolve(__dirname, "../src/components/workflow/offset-varnish-details.tsx"), "utf8");
-  const tableSource = fs.readFileSync(path.resolve(__dirname, "../src/components/workflow/order-table.tsx"), "utf8");
+  const detailsSource = fs.readFileSync(path.resolve(__dirname, "../src/components/workspace/offset/varnish/offset-varnish-details.tsx"), "utf8");
+  const tableSource = fs.readFileSync(path.resolve(__dirname, "../src/components/shared/workflow/tables/order-table.tsx"), "utf8");
   assert.match(modalSource, /modal-form-grid/);
   for (const label of ["Sample Number", "MC No. \/ Code", "Customer", "Description \/ Component", "PIC", "Target Completion Date", "Varnish Type", "Lamination", "Coating Side", "Varnish Status", "Remark"]) assert.match(modalSource, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   assert.match(modalSource, /Save Draft/);
@@ -839,9 +839,9 @@ const readyMaterial = { miNumber: "MI-TEST", status: "released", requestedBy: "O
 const readyTooling = { mcNo: "MC", status: "received", grammage: "310 gsm", priority: "Medium", machine: "DC TMZ", orderDate: "2026-11-23", expectedDate: "2026-11-25", receivedDate: "2026-11-26", supplier: "Vendor", invoiceNumber: "INV", price: "100", remark: "" };
 
 const printingEvents = (order) => order.processHistory.filter((entry) => entry.process === "offset_printing_routed");
-const { offsetVarnishSnapshot } = loadTypeScript(path.resolve(__dirname, "../src/lib/offset-preparation.ts"));
+const { offsetVarnishSnapshot } = loadTypeScript(path.resolve(__dirname, "../src/lib/workflow/workspace/offset/offset-preparation.ts"));
 const readySteps = { prepress: readyPrepress, material: readyMaterial, tooling: readyTooling, varnish: { status: "received", remark: "" } };
-const { isInOffsetQueue, isOffsetQueueCompleted, offsetQueueStatusFilter } = loadTypeScript(path.resolve(__dirname, "../src/lib/offset-queue.ts"));
+const { isInOffsetQueue, isOffsetQueueCompleted, offsetQueueStatusFilter } = loadTypeScript(path.resolve(__dirname, "../src/lib/workflow/workspace/offset/offset-queue.ts"));
 const offsetStages = ["offset-prepress", "offset-material-request", "offset-plate", "offset-varnish", "offset-press"];
 
 function saveReadyStep(h, step, action = "continue") {
@@ -884,8 +884,8 @@ test("Add Tooling shows Incoming Design Gramatur, hides Priority, and disables d
   const { renderToStaticMarkup } = require("react-dom/server");
   const h = providerHarness();
   const order = { ...h.api().orders[0], mainData: { ...h.api().orders[0].mainData, grammage: "230 gsm" } };
-  const mocks = new Map([["@/components/workflow/workflow-provider", { useWorkflowOrders: () => h.api() }]]);
-  const { OffsetToolingDraftModal } = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/app/offset/components/offset-tooling-management-modals.tsx"), mocks);
+  const mocks = new Map([["@/context/workflow-provider", { useWorkflowOrders: () => h.api() }]]);
+  const { OffsetToolingDraftModal } = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/app/(workspace)/offset/components/offset-tooling-management-modals.tsx"), mocks);
   const normal = renderToStaticMarkup(React.createElement(OffsetToolingDraftModal, { order, mode: "add", onSaveDraft: () => "", onClose() {} }));
   assert.match(normal, /<span>Gramatur<\/span><input[^>]*readOnly[^>]*value="230 gsm"/);
   assert.doesNotMatch(normal, /<span>Priority<\/span>/);
@@ -1078,7 +1078,7 @@ test("Offset cancellation keeps only owned queues before preparation, during pre
 });
 
 test("Global cancellation is atomic across project IDs and preserves existing Converting queues and records", () => {
-  const { hasCancelledConvertingQueueEntry } = loadTypeScript(path.resolve(__dirname, "../src/lib/requirement-queue.ts"));
+  const { hasCancelledConvertingQueueEntry } = loadTypeScript(path.resolve(__dirname, "../src/lib/workflow/shared/requirement-queue.ts"));
   const key = "cots-workflow-orders-v1";
   const base = providerHarness().api().orders[0];
   const project = {
@@ -1125,8 +1125,8 @@ test("Global cancellation is atomic across project IDs and preserves existing Co
 test("Offset status filters exclude cancelled projects from Completed and retain historical Details", () => {
   const React = require("react");
   const { renderToStaticMarkup } = require("react-dom/server");
-  const { OrderTable } = loadTypeScript(path.resolve(__dirname, "../src/components/workflow/order-table.tsx"));
-  const { ProjectHistoryModal } = loadTypeScript(path.resolve(__dirname, "../src/components/workflow/project-history-modal.tsx"));
+  const { OrderTable } = loadTypeScript(path.resolve(__dirname, "../src/components/shared/workflow/tables/order-table.tsx"));
+  const { ProjectHistoryModal } = loadTypeScript(path.resolve(__dirname, "../src/components/shared/workflow/modals/project-history-modal.tsx"));
   const h = providerHarness();
   assert.equal(submitPlan(h, ["tooling", "varnish"], readyTooling), "");
   for (const step of ["prepress", "material", "tooling", "varnish"]) assert.equal(saveReadyStep(h, step), "");
@@ -1147,7 +1147,7 @@ test("Offset status filters exclude cancelled projects from Completed and retain
   const states = [];
   let cursor = 0;
   const mocks = new Map([
-    ["@/components/workflow/workflow-provider", { useWorkflowOrders: () => ({ orders: [completed, draft, cancelled] }) }],
+    ["@/context/workflow-provider", { useWorkflowOrders: () => ({ orders: [completed, draft, cancelled] }) }],
     ["react", {
       ...require("react"), useMemo: (factory) => factory(), useCallback: (callback) => callback, useEffect: () => {},
       useState(initial) {
@@ -1157,7 +1157,7 @@ test("Offset status filters exclude cancelled projects from Completed and retain
       },
     }],
   ]);
-  const { WorkflowStageView } = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/components/workflow/workflow-stage-view.tsx"), mocks);
+  const { WorkflowStageView } = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/components/shared/workflow/views/workflow-stage-view.tsx"), mocks);
   function find(node, component) {
     if (!node) return undefined;
     if (Array.isArray(node)) return node.map((child) => find(child, component)).find(Boolean);
@@ -1225,7 +1225,7 @@ test("Varnish and Printing Edit open the correct editor and unavailable records 
   const varnish = h.api().orders[0];
   const react = { ...require("react"), useState: (initial) => [typeof initial === "function" ? initial() : initial, () => {}] };
   const mocks = new Map([["react", react]]);
-  const { OffsetStageView } = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/app/offset/components/offset-stage-view.tsx"), mocks);
+  const { OffsetStageView } = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/app/(workspace)/offset/components/offset-stage-view.tsx"), mocks);
   const view = (stage, order) => {
     const root = OffsetStageView({ stage, title: "Printing", nextLabel: "QC" });
     const shell = Array.isArray(root.props.children) ? root.props.children[0] : root.props.children;
@@ -1250,11 +1250,11 @@ test("Intern tooling combines project queues and filters by PIC, process and sav
     workflow: { ...offset.workflow, preparationType: "converting", convertingRoute: "by_production", preparationOrders: ["tooling"], toolingForwarded: false, toolingReady: false, currentStatus: "in_progress" },
   };
   const unrelated = { ...converting, id: "no-tooling", toolingOrders: [], stage: "order", workflow: { ...converting.workflow, preparationOrders: [] } };
-  const combined = loadTypeScript(path.resolve(__dirname, "../src/lib/intern-tooling.ts"));
+  const combined = loadTypeScript(path.resolve(__dirname, "../src/lib/workflow/workspace/converting/intern-tooling.ts"));
   const exported = combined.internToolingExport([offset, converting, unrelated]);
   assert.deepEqual(exported.rows.map((row) => row.values["Process Type"]), ["Converting", "Offset"]);
   assert.equal(exported.rows.find((row) => row.values["Process Type"] === "Offset").values["Sample Number"], offset.no);
-  const counts = loadTypeScript(path.resolve(__dirname, "../src/lib/sidebar-project-counts.ts"));
+  const counts = loadTypeScript(path.resolve(__dirname, "../src/lib/workflow/shared/sidebar-project-counts.ts"));
   const designerCounts = counts.sidebarProjectCounts([offset, converting, unrelated], false);
   const internCounts = counts.sidebarProjectCounts([offset, converting, unrelated], true);
   assert.equal(designerCounts["/converting/tooling-progress"], 1);
@@ -1273,7 +1273,7 @@ test("Intern tooling combines project queues and filters by PIC, process and sav
   assert.deepEqual(combined.filterInternTooling(queue, "CON-001", "", "", "").map((order) => order.id), [converting.id]);
   const React = require("react");
   const { renderToStaticMarkup } = require("react-dom/server");
-  const { OrderTable } = loadTypeScript(path.resolve(__dirname, "../src/components/workflow/order-table.tsx"));
+  const { OrderTable } = loadTypeScript(path.resolve(__dirname, "../src/components/shared/workflow/tables/order-table.tsx"));
   const html = renderToStaticMarkup(React.createElement(OrderTable, { orders: queue, queueLayout: true, combinedTooling: true, statusPresentation: "combined-tooling", personForOrder: combined.internToolingPic, onEditOrder() {}, onViewOrder() {} }));
   assert.match(html, /Process Type/);
   assert.ok(html.includes(">Converting</td>"));
@@ -1288,8 +1288,8 @@ test("Intern sidebar shows direct workspace links without process groups", () =>
   const mocks = new Map([
     ["next/navigation", { usePathname: () => "/converting/tooling-progress" }],
     ["next/link", { __esModule: true, default: ({ href, children, ...props }) => React.createElement("a", { href, ...props }, children) }],
-    ["@/components/auth/auth-provider", { useAuth: () => ({ user: { role: "Intern" } }) }],
-    ["@/components/workflow/workflow-provider", { useWorkflowOrders: () => ({ orders: [] }) }],
+    ["@/context/auth-provider", { useAuth: () => ({ user: { role: "Intern" } }) }],
+    ["@/context/workflow-provider", { useWorkflowOrders: () => ({ orders: [] }) }],
   ]);
   const { Sidebar } = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/components/layout/sidebar.tsx"), mocks);
   const html = renderToStaticMarkup(React.createElement(Sidebar, { open: false, visible: true, onClose() {} }));
@@ -1312,7 +1312,7 @@ test("Prepress Details edits the project and shows the saved data and history on
     useState: () => [editing, (value) => { editing = value; }],
   }]]);
   const { ProjectHistoryModal } = loadTypeScriptWithMocks(
-    path.resolve(__dirname, "../src/components/workflow/project-history-modal.tsx"), mocks,
+    path.resolve(__dirname, "../src/components/shared/workflow/modals/project-history-modal.tsx"), mocks,
   );
   const order = () => h.api().orders[0];
   const projectId = order().id;
@@ -1340,7 +1340,7 @@ test("Prepress Details edits the project and shows the saved data and history on
 
   assert.equal(editing, false);
   const { ProjectHistoryModal: LiveDetails } = loadTypeScript(
-    path.resolve(__dirname, "../src/components/workflow/project-history-modal.tsx"),
+    path.resolve(__dirname, "../src/components/shared/workflow/modals/project-history-modal.tsx"),
   );
   const html = require("react-dom/server").renderToStaticMarkup(
     require("react").createElement(LiveDetails, { order: order(), offsetDetails: true, onClose() {} }),
@@ -1374,8 +1374,8 @@ test("Preparation confirmation dialogs recover an already-open native dialog and
     const mocks = new Map([["react", {
       ...require("react"), useId: () => "dialog", useRef: () => ({ current: element }),
       useState: (value) => [value, () => {}], useEffect: (callback) => { effect = callback; },
-    }], ["@/components/workflow/workflow-provider", { useWorkflowOrders: () => ({}) }]]);
-    const Component = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/app/offset/components", file), mocks)[exportName];
+    }], ["@/context/workflow-provider", { useWorkflowOrders: () => ({}) }]]);
+    const Component = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/app/(workspace)/offset/components", file), mocks)[exportName];
     const props = { message: "Confirm", onCancel: () => { dismissed++; }, onClose: () => { dismissed++; } };
     const node = Component(props);
     if (typeof node.type === "function") node.type(node.props);
@@ -1410,7 +1410,7 @@ test("Offset Continue confirmation defers saves, and Cancel keeps all five edito
       return [states[index], (value) => { states[index] = typeof value === "function" ? value(states[index]) : value; }];
     },
   };
-  const mocks = new Map([["react", react], ["@/components/workflow/workflow-provider", { useWorkflowOrders: () => h.api() }]]);
+  const mocks = new Map([["react", react], ["@/context/workflow-provider", { useWorkflowOrders: () => h.api() }]]);
   function find(node, predicate) {
     if (!node) return undefined;
     if (Array.isArray(node)) return node.map((child) => find(child, predicate)).find(Boolean);
@@ -1427,7 +1427,7 @@ test("Offset Continue confirmation defers saves, and Cancel keeps all five edito
   for (const [file, name] of cases) {
     const before = current();
     const previouslyClosed = closed;
-    const { [name]: Modal } = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/app/offset/components", file), mocks);
+    const { [name]: Modal } = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/app/(workspace)/offset/components", file), mocks);
     states.length = 0;
     const render = () => { cursor = 0; return Modal({ order: before, onClose: () => { closed++; } }); };
     const submit = () => find(render(), (node) => node.type === "form").props.onSubmit({
@@ -1705,7 +1705,7 @@ test("Offset preparation editors allow incomplete drafts and keep Continue click
   const h = providerHarness();
   assert.equal(submitPlan(h, ["tooling", "varnish"], { ...readyTooling, receivedDate: "", supplier: "", invoiceNumber: "", price: "" }), "");
   const order = h.api().orders[0];
-  const mocks = new Map([["@/components/workflow/workflow-provider", { useWorkflowOrders: () => h.api() }]]);
+  const mocks = new Map([["@/context/workflow-provider", { useWorkflowOrders: () => h.api() }]]);
   const cases = [
     ["offset-prepress-modal.tsx", "OffsetPrepressModal", /Proof Color, Plot, Plate, and Ink must be Ready/],
     ["offset-material-request-modal.tsx", "OffsetMaterialRequestModal", /Request Date and Request Quantity are required/],
@@ -1713,7 +1713,7 @@ test("Offset preparation editors allow incomplete drafts and keep Continue click
     ["offset-varnish-modal.tsx", "OffsetVarnishModal", /Varnish Status must be Received/],
   ];
   for (const [file, name, reason] of cases) {
-    const { [name]: Modal } = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/app/offset/components", file), mocks);
+    const { [name]: Modal } = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/app/(workspace)/offset/components", file), mocks);
     const html = renderToStaticMarkup(React.createElement(Modal, { order, onClose() {} }));
     const draft = html.match(/<button(?=[^>]*value="draft")[^>]*>/)?.[0];
     const submit = html.match(/<button(?=[^>]*value="continue")[^>]*>/)?.[0];
@@ -1828,7 +1828,7 @@ test("Tooling Edit distinguishes missing records from saved Ordered on legacy st
     h.storage.setItem(key, JSON.stringify([order]));
     return providerHarness(h.storage);
   };
-  const { offsetToolingStatusLabel } = loadTypeScript(path.resolve(__dirname, "../src/lib/offset-preparation-status.ts"));
+  const { offsetToolingStatusLabel } = loadTypeScript(path.resolve(__dirname, "../src/lib/workflow/workspace/offset/offset-preparation-status.ts"));
   const active = restore(legacy);
   const empty = active.api().orders[0];
   assert.equal(offsetToolingStatusLabel(empty), "-");
@@ -1901,12 +1901,12 @@ test("Legacy Tooling keeps its status until explicit save and can fill dates wit
   const before = current();
   const React = require("react");
   const { renderToStaticMarkup } = require("react-dom/server");
-  const mocks = new Map([["@/components/workflow/workflow-provider", { useWorkflowOrders: () => restored.api() }]]);
-  const { OffsetToolingEditModal } = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/app/offset/components/offset-tooling-management-modals.tsx"), mocks);
+  const mocks = new Map([["@/context/workflow-provider", { useWorkflowOrders: () => restored.api() }]]);
+  const { OffsetToolingEditModal } = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/app/(workspace)/offset/components/offset-tooling-management-modals.tsx"), mocks);
   const html = renderToStaticMarkup(React.createElement(OffsetToolingEditModal, { order: before, onClose() {} }));
   assert.match(html, /<option value="" disabled="" selected="">Select Status<\/option>/);
   assert.doesNotMatch(html, /Available \/ Existing/);
-  const { OffsetToolingDetails } = loadTypeScript(path.resolve(__dirname, "../src/components/workflow/offset-tooling-details.tsx"));
+  const { OffsetToolingDetails } = loadTypeScript(path.resolve(__dirname, "../src/components/workspace/offset/tooling/offset-tooling-details.tsx"));
   const detail = renderToStaticMarkup(React.createElement(OffsetToolingDetails, { order: before }));
   assert.match(detail, /<dt>Status<\/dt><dd>-<\/dd>/);
   assert.doesNotMatch(detail, /Legacy:|Available \/ Existing/);
@@ -1965,7 +1965,7 @@ test("Offset legacy statuses retain exact values and only verifiable legacy comp
   legacy.offsetPreparationProgress.tooling.completion.fingerprint = readiness.offsetPreparationFingerprint(legacy, "tooling");
   const varnish = legacy.offsetVarnish;
   varnish.status = "Ready";
-  const { offsetVarnishFingerprint } = loadTypeScript(path.resolve(__dirname, "../src/lib/offset-preparation.ts"));
+  const { offsetVarnishFingerprint } = loadTypeScript(path.resolve(__dirname, "../src/lib/workflow/workspace/offset/offset-preparation.ts"));
   varnish.completion.fingerprint = offsetVarnishFingerprint(legacy);
   const key = "cots-workflow-orders-v1";
   h.storage.setItem(key, JSON.stringify([legacy]));
@@ -1999,7 +1999,7 @@ test("Offset legacy statuses retain exact values and only verifiable legacy comp
 test("Offset Received drafts and Cancelled branches do not complete Incoming or release Printing", () => {
   const h = providerHarness();
   assert.equal(submitPlan(h, ["tooling", "varnish"], { ...readyTooling, status: "ordered" }), "");
-  const { preparationChecks } = loadTypeScript(path.resolve(__dirname, "../src/app/orders/components/incoming-orders-table.tsx"));
+  const { preparationChecks } = loadTypeScript(path.resolve(__dirname, "../src/app/(workspace)/orders/components/incoming-orders-table.tsx"));
   const current = () => h.api().orders[0];
   const saveVarnish = (status, action) => h.api().saveOffsetVarnish(current().id, { status, remark: "" }, action, offsetVarnishSnapshot(current()));
   const checks = () => preparationChecks(current()).slice(2).map((item) => item.state);
@@ -2026,9 +2026,9 @@ test("Offset Received drafts and Cancelled branches do not complete Incoming or 
 test("Offset Prepress, MI, Varnish, and Printing keep their filters without a reset button", () => {
   const React = require("react");
   const { renderToStaticMarkup } = require("react-dom/server");
-  const mocks = new Map([["@/components/workflow/workflow-provider", { useWorkflowOrders: () => ({ orders: [] }) }]]);
+  const mocks = new Map([["@/context/workflow-provider", { useWorkflowOrders: () => ({ orders: [] }) }]]);
   const cache = new Map();
-  const load = (file) => loadTypeScriptWithMocks(path.resolve(__dirname, "../src/app/offset", file), mocks, cache);
+  const load = (file) => loadTypeScriptWithMocks(path.resolve(__dirname, "../src/app/(workspace)/offset", file), mocks, cache);
   const { OffsetStageView } = load("components/offset-stage-view.tsx");
   const { OffsetMaterialRequestView } = load("components/offset-material-request-view.tsx");
   mocks.set("../components", { OffsetStageView, OffsetMaterialRequestView });
@@ -2055,11 +2055,11 @@ test("Offset dropdowns and queue filters expose the three business statuses", ()
   assert.equal(submitPlan(h, ["tooling", "varnish"], { ...readyTooling, status: "ordered" }), "");
   const order = h.api().orders[0];
   const source = (file) => path.resolve(__dirname, "../src", file);
-  const mocks = new Map([["@/components/workflow/workflow-provider", { useWorkflowOrders: () => h.api() }]]);
+  const mocks = new Map([["@/context/workflow-provider", { useWorkflowOrders: () => h.api() }]]);
   const cache = new Map();
   const load = (file) => loadTypeScriptWithMocks(source(file), mocks, cache);
-  const modals = load("app/offset/components/offset-tooling-management-modals.tsx");
-  const { OffsetVarnishModal } = load("app/offset/components/offset-varnish-modal.tsx");
+  const modals = load("app/(workspace)/offset/components/offset-tooling-management-modals.tsx");
+  const { OffsetVarnishModal } = load("app/(workspace)/offset/components/offset-varnish-modal.tsx");
   const labels = ["Ordered", "Received", "Cancelled"];
   for (const Modal of [modals.OffsetToolingAddModal, modals.OffsetToolingDraftModal, modals.OffsetToolingEditModal, OffsetVarnishModal]) {
     const html = renderToStaticMarkup(React.createElement(Modal, { order, onClose() {} }));
@@ -2068,9 +2068,9 @@ test("Offset dropdowns and queue filters expose the three business statuses", ()
     assert.deepEqual(Array.from(status.matchAll(/<option[^>]*>([^<]+)<\/option>/g), (option) => option[1]), Modal === OffsetVarnishModal ? labels : [...labels, "Ready"]);
   }
 
-  const { OffsetStageView } = load("app/offset/components/offset-stage-view.tsx");
+  const { OffsetStageView } = load("app/(workspace)/offset/components/offset-stage-view.tsx");
   mocks.set("../components", { OffsetStageView });
-  const { default: OffsetVarnishPage } = load("app/offset/varnish/page.tsx");
+  const { default: OffsetVarnishPage } = load("app/(workspace)/offset/varnish/page.tsx");
   const varnishQueue = renderToStaticMarkup(React.createElement(OffsetVarnishPage));
   const varnishFilter = varnishQueue.match(/<select[^>]*aria-label="Filter by Status"[^>]*>.*?<\/select>/)?.[0];
   assert.ok(varnishFilter);
@@ -2086,7 +2086,7 @@ test("Offset dropdowns and queue filters expose the three business statuses", ()
   assert.deepEqual(Array.from(plateFilter.matchAll(/<span>([^<]+)<\/span>/g), (option) => option[1]), ["All", ...labels, "Ready", "Completed"]);
   assert.match(plateQueue, /<strong>Ordered<\/strong>/);
 
-  const { ProjectHistoryModal } = load("components/workflow/project-history-modal.tsx");
+  const { ProjectHistoryModal } = load("components/shared/workflow/modals/project-history-modal.tsx");
   for (const [kind, heading] of [["tooling", "Tooling / Plate Details"], ["varnish", "Block / Spot Varnish Details"]]) {
     const html = renderToStaticMarkup(React.createElement(ProjectHistoryModal, { order, offsetDetails: true, offsetPreparationDetails: kind, onClose() {} }));
     assert.ok(html.includes(heading));
@@ -2162,11 +2162,11 @@ test("Offset Tooling Add, Edit, Details, and Prepress pencil omit Open Size labe
   const draft = { ...readyTooling, openWidth: "300", openLength: "400" };
   assert.equal(submitPlan(h, ["tooling"], draft), "");
   const order = h.api().orders[0];
-  const mocks = new Map([["@/components/workflow/workflow-provider", { useWorkflowOrders: () => h.api() }]]);
+  const mocks = new Map([["@/context/workflow-provider", { useWorkflowOrders: () => h.api() }]]);
   const components = loadTypeScriptWithMocks(
-    path.resolve(__dirname, "../src/app/offset/components/offset-tooling-management-modals.tsx"), mocks,
+    path.resolve(__dirname, "../src/app/(workspace)/offset/components/offset-tooling-management-modals.tsx"), mocks,
   );
-  const { OffsetToolingDetails } = loadTypeScript(path.resolve(__dirname, "../src/components/workflow/offset-tooling-details.tsx"));
+  const { OffsetToolingDetails } = loadTypeScript(path.resolve(__dirname, "../src/components/workspace/offset/tooling/offset-tooling-details.tsx"));
   for (const [Component, label] of [
     [components.OffsetToolingAddModal, "Save Tooling"],
     [components.OffsetToolingEditModal, "Save &amp; Continue"],
@@ -2455,9 +2455,9 @@ test("Offset completion ignores concurrent changes to other branches and protect
 });
 
 test("Offset Tooling queue projects submitted Tooling independently of Material readiness and Add Tooling requires a project", () => {
-  const stageViewSource = fs.readFileSync(path.resolve(__dirname, "../src/components/workflow/workflow-stage-view.tsx"), "utf8");
-  const addModalSource = fs.readFileSync(path.resolve(__dirname, "../src/app/offset/components/offset-tooling-management-modals.tsx"), "utf8");
-  const providerSource = fs.readFileSync(path.resolve(__dirname, "../src/components/workflow/workflow-provider.tsx"), "utf8");
+  const stageViewSource = fs.readFileSync(path.resolve(__dirname, "../src/components/shared/workflow/views/workflow-stage-view.tsx"), "utf8");
+  const addModalSource = fs.readFileSync(path.resolve(__dirname, "../src/app/(workspace)/offset/components/offset-tooling-management-modals.tsx"), "utf8");
+  const providerSource = fs.readFileSync(path.resolve(__dirname, "../src/context/workflow-provider.tsx"), "utf8");
   assert.match(stageViewSource, /stage === "offset-plate"/);
   assert.match(stageViewSource, /workflowQueueOrders\(orders, stage\)/);
   assert.match(stageViewSource, /stage === "offset-varnish"/);
@@ -2497,17 +2497,17 @@ test("Offset Prepress remains editable in its persistent queue without resubmitt
   assert.equal(saved.offsetPreparationRecords.length, recordCount);
   assert.equal(saved.processHistory.length, historyLength + 1);
 
-  const { isInOffsetQueue, isOffsetQueueCompleted } = loadTypeScript(path.resolve(__dirname, "../src/lib/offset-queue.ts"));
+  const { isInOffsetQueue, isOffsetQueueCompleted } = loadTypeScript(path.resolve(__dirname, "../src/lib/workflow/workspace/offset/offset-queue.ts"));
   assert.equal(isInOffsetQueue(saved, "offset-prepress"), true);
   assert.equal(isOffsetQueueCompleted(saved, "offset-prepress"), false);
 });
 
 test("Prepress Details supports two distinct Tooling and Varnish preparation orders without activating their routing", () => {
-  const source = fs.readFileSync(path.resolve(__dirname, "../src/components/workflow/offset-prepress-preparation-details.tsx"), "utf8");
-  const editSource = fs.readFileSync(path.resolve(__dirname, "../src/app/offset/components/offset-prepress-modal.tsx"), "utf8");
-  const offsetMaterialSource = fs.readFileSync(path.resolve(__dirname, "../src/app/offset/components/offset-material-request-modal.tsx"), "utf8");
-  const stageViewSource = fs.readFileSync(path.resolve(__dirname, "../src/components/workflow/workflow-stage-view.tsx"), "utf8");
-  const historySource = fs.readFileSync(path.resolve(__dirname, "../src/components/workflow/project-history-modal.tsx"), "utf8");
+  const source = fs.readFileSync(path.resolve(__dirname, "../src/components/workspace/offset/prepress-preparation/offset-prepress-preparation-details.tsx"), "utf8");
+  const editSource = fs.readFileSync(path.resolve(__dirname, "../src/app/(workspace)/offset/components/offset-prepress-modal.tsx"), "utf8");
+  const offsetMaterialSource = fs.readFileSync(path.resolve(__dirname, "../src/app/(workspace)/offset/components/offset-material-request-modal.tsx"), "utf8");
+  const stageViewSource = fs.readFileSync(path.resolve(__dirname, "../src/components/shared/workflow/views/workflow-stage-view.tsx"), "utf8");
+  const historySource = fs.readFileSync(path.resolve(__dirname, "../src/components/shared/workflow/modals/project-history-modal.tsx"), "utf8");
   assert.match(source, /Status &amp; Preparation/);
   assert.match(source, /Request Material \/ Create MI/);
   assert.match(source, /Add Preparation Order/);

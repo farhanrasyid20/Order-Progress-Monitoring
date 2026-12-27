@@ -2,8 +2,8 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { useAuth } from "@/components/auth/auth-provider";
-import { canAccessPath } from "@/lib/auth";
+import { useAuth } from "@/context/auth-provider";
+import { canAccessPath } from "@/lib/auth/auth";
 import { Header } from "@/components/layout/header";
 import { Sidebar } from "@/components/layout/sidebar";
 

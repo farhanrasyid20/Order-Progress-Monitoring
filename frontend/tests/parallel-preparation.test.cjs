@@ -43,7 +43,7 @@ function workflowHarness() {
       compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
     }).outputText;
     const localRequire = (specifier) => {
-      if (specifier === "@/lib/fa-report-storage") return faStorage;
+      if (specifier === "@/lib/storage/fa-report-storage") return faStorage;
       if (specifier === "react") return react;
       if (specifier.startsWith("@/") || specifier.startsWith(".")) {
         const base = specifier.startsWith("@/")
@@ -61,8 +61,8 @@ function workflowHarness() {
     });
     return loadedModule.exports;
   }
-  const { WorkflowOrdersProvider } = load(path.resolve(__dirname, "../src/components/workflow/workflow-provider.tsx"));
-  const queue = load(path.resolve(__dirname, "../src/lib/requirement-queue.ts"));
+  const { WorkflowOrdersProvider } = load(path.resolve(__dirname, "../src/context/workflow-provider.tsx"));
+  const queue = load(path.resolve(__dirname, "../src/lib/workflow/shared/requirement-queue.ts"));
   const api = () => {
     cursor = 0;
     refCursor = 0;
@@ -119,7 +119,7 @@ function startFinishing(h) {
 }
 
 function finishingQueues(h) {
-  const { workflowQueueOrders } = h.load(path.resolve(__dirname, "../src/lib/workflow-queues.ts"));
+  const { workflowQueueOrders } = h.load(path.resolve(__dirname, "../src/lib/workflow/shared/workflow-queues.ts"));
   return ["fa-report", "submit-sample"].map((stage) => workflowQueueOrders(h.api().orders, stage).map((order) => order.id));
 }
 
@@ -166,9 +166,9 @@ test("FA Report validates all statuses and independently gates both synchronized
 test("closing table history and sidebar workloads remain independent of the parallel finishing gate", async () => {
   const h = workflowHarness();
   startFinishing(h);
-  const { closingTableOrders, closingProcessStatus, closingFaReturnStatus } = h.load(path.resolve(__dirname, "../src/lib/closing-queue.ts"));
-  const { sidebarProjectCounts } = h.load(path.resolve(__dirname, "../src/lib/sidebar-project-counts.ts"));
-  const { canEditClosingStage, normalizeFaReport } = h.load(path.resolve(__dirname, "../src/lib/fa-report.ts"));
+  const { closingTableOrders, closingProcessStatus, closingFaReturnStatus } = h.load(path.resolve(__dirname, "../src/lib/workflow/finish-closing/shared/closing-queue.ts"));
+  const { sidebarProjectCounts } = h.load(path.resolve(__dirname, "../src/lib/workflow/shared/sidebar-project-counts.ts"));
+  const { canEditClosingStage, normalizeFaReport } = h.load(path.resolve(__dirname, "../src/lib/workflow/finish-closing/fa-report/fa-report.ts"));
   const order = () => h.api().orders[0];
   const counts = () => sidebarProjectCounts([order(), order()], false);
   const save = (returnStatus) => h.api().saveFaReport(order().id, { ...faValues, returnStatus, returnDate: "2026-11-29" }, [faFile], order().updatedAt);
@@ -254,7 +254,7 @@ test("FA attachment replacement, failure, repeat saves, and archived update pres
   h.loginAs("QC", "qc");
   assert.equal(h.api().reactivateFaReport(order().id, order().updatedAt), "");
   assert.match(h.api().reactivateFaReport(order().id, order().updatedAt), /eligible/);
-  const { normalizePersistedOrder } = h.load(path.resolve(__dirname, "../src/components/workflow/workflow-provider.tsx"));
+  const { normalizePersistedOrder } = h.load(path.resolve(__dirname, "../src/context/workflow-provider.tsx"));
   h.states[0] = JSON.parse(h.persisted.get("cots-workflow-orders-v1")).map(normalizePersistedOrder);
   assert.deepEqual(finishingQueues(h), [[order().id], []]);
   assert.equal(order().stage, "completed");
@@ -272,7 +272,7 @@ test("FA attachment replacement, failure, repeat saves, and archived update pres
 });
 
 test("FA attachment collection changes are immutable and duplicate names require explicit replacement", () => {
-  const { addFaFiles, editFaFiles, canReactivateFaReport, normalizeFaReport } = workflowHarness().load(path.resolve(__dirname, "../src/lib/fa-report.ts"));
+  const { addFaFiles, editFaFiles, canReactivateFaReport, normalizeFaReport } = workflowHarness().load(path.resolve(__dirname, "../src/lib/workflow/finish-closing/fa-report/fa-report.ts"));
   const original = [faFile, { ...faFile, id: "2", name: "second.pdf" }, { ...faFile, id: "3", name: "third.pdf" }];
   assert.deepEqual(addFaFiles(original, [faFile]), original);
   assert.equal(addFaFiles(original, [{ ...faFile, id: "4", name: "fourth.pdf" }]).length, 4);
@@ -295,8 +295,8 @@ test("FA attachment collection changes are immutable and duplicate names require
 
 test("FA attachments accept 10 MB while the Sample Decision attachment limit remains 1 MB", () => {
   const h = workflowHarness();
-  const { validateFaAttachment, validateFaReport, FA_ATTACHMENT_MAX_BYTES } = h.load(path.resolve(__dirname, "../src/lib/fa-report.ts"));
-  const { validateSampleAttachment } = h.load(path.resolve(__dirname, "../src/lib/sample-attachment.ts"));
+  const { validateFaAttachment, validateFaReport, FA_ATTACHMENT_MAX_BYTES } = h.load(path.resolve(__dirname, "../src/lib/workflow/finish-closing/fa-report/fa-report.ts"));
+  const { validateSampleAttachment } = h.load(path.resolve(__dirname, "../src/lib/storage/sample-attachment.ts"));
   const large = { ...faFile, size: FA_ATTACHMENT_MAX_BYTES, base64: Buffer.alloc(FA_ATTACHMENT_MAX_BYTES).toString("base64") };
   assert.equal(FA_ATTACHMENT_MAX_BYTES, 10 * 1024 * 1024);
   assert.equal(validateFaAttachment(large), "");
@@ -316,10 +316,10 @@ test("FA cleanup preserves nested history references and removes only unreferenc
   const historicBatch = order().faReport.fileBatchId;
   const retained = JSON.parse(h.persisted.get("cots-workflow-orders-v1"));
   retained[0].processHistory.push({ process: "legacy_fa_snapshot", status: "saved", date: order().updatedAt, user: "QC", remark: "", previousData: { faReport: retained[0].faReport } });
-  const { normalizePersistedOrder } = h.load(path.resolve(__dirname, "../src/components/workflow/workflow-provider.tsx"));
+  const { normalizePersistedOrder } = h.load(path.resolve(__dirname, "../src/context/workflow-provider.tsx"));
   h.persisted.set("cots-workflow-orders-v1", JSON.stringify(retained));
   h.states[0] = retained.map(normalizePersistedOrder);
-  const { referencedFaFileBatches } = h.load(path.resolve(__dirname, "../src/lib/fa-report-storage.ts"));
+  const { referencedFaFileBatches } = h.load(path.resolve(__dirname, "../src/lib/storage/fa-report-storage.ts"));
   assert.deepEqual([...referencedFaFileBatches(retained)], [historicBatch]);
   h.faStorage.batches.set("unreferenced", [faFile]);
   const replacement = { ...faFile, name: "replacement.pdf" };
@@ -342,7 +342,7 @@ test("FA Report persistence retains completion and reactivation state and blocks
   startFinishing(h);
   const order = () => h.api().orders[0];
   const restore = () => {
-    const { normalizePersistedOrder } = h.load(path.resolve(__dirname, "../src/components/workflow/workflow-provider.tsx"));
+    const { normalizePersistedOrder } = h.load(path.resolve(__dirname, "../src/context/workflow-provider.tsx"));
     h.states[0] = JSON.parse(h.persisted.get("cots-workflow-orders-v1")).map(normalizePersistedOrder);
   };
   assert.equal(await h.api().saveFaReport(order().id, { ...faValues, returnStatus: "Returned", returnDate: "2026-11-30" }, [faFile], order().updatedAt), "");
@@ -452,7 +452,7 @@ test("QC revision reopens Rubber, preserves old data, and returns via Sample Pro
   assert.equal(order.stage, "rubber-order-setting");
   assert.deepEqual(order.qcRevisions[0].previousData, previous);
   assert.equal(order.qcRevisions[0].notes, "Rubber needs correction");
-  const { QcRevisionHistory } = h.load(path.resolve(__dirname, "../src/components/workflow/qc-revision-history.tsx"));
+  const { QcRevisionHistory } = h.load(path.resolve(__dirname, "../src/components/finish-closing/qc-check/qc-revision-history.tsx"));
   const html = require("react-dom/server").renderToStaticMarkup(require("react").createElement(QcRevisionHistory, { order }));
   assert.match(html, /Rubber needs correction/);
   assert.match(html, /rubber latest input/);
@@ -615,7 +615,7 @@ test("history follows the logged-in user across account changes without rewritin
 
 test("project creation and drawing status audit use the account rather than project PIC", () => {
   const h = workflowHarness();
-  const { createEmptyProjectFormDraft } = h.load(path.resolve(__dirname, "../src/app/orders/components/project-form-config.ts"));
+  const { createEmptyProjectFormDraft } = h.load(path.resolve(__dirname, "../src/app/(workspace)/orders/components/project-form-config.ts"));
   const values = createEmptyProjectFormDraft();
   values.preparationType = "converting";
   values.convertingRoute = "by_production";
@@ -634,7 +634,7 @@ test("project creation and drawing status audit use the account rather than proj
 
 test("Offset Dimensions match Converting, retain all values, and keep Weight optional", () => {
   const h = workflowHarness();
-  const config = h.load(path.resolve(__dirname, "../src/app/orders/components/project-form-config.ts"));
+  const config = h.load(path.resolve(__dirname, "../src/app/(workspace)/orders/components/project-form-config.ts"));
   const values = config.createEmptyProjectFormDraft();
   values.preparationType = "offset";
   values.mainData.component = "Offset carton";
@@ -670,7 +670,7 @@ test("Offset Dimensions match Converting, retain all values, and keep Weight opt
 
 test("Converting saves without Weight and keeps Finishing separate in Printing & Colour", () => {
   const h = workflowHarness();
-  const config = h.load(path.resolve(__dirname, "../src/app/orders/components/project-form-config.ts"));
+  const config = h.load(path.resolve(__dirname, "../src/app/(workspace)/orders/components/project-form-config.ts"));
   const draft = config.createEmptyProjectFormDraft();
   draft.preparationType = "converting";
   draft.convertingRoute = "by_design";
@@ -695,7 +695,7 @@ test("Converting saves without Weight and keeps Finishing separate in Printing &
 
 test("new Sample Numbers use a monthly YYMMNNN sequence without changing stored numbers", () => {
   const h = workflowHarness();
-  const { nextOrderCode } = h.load(path.resolve(__dirname, "../src/components/workflow/workflow-provider.tsx"));
+  const { nextOrderCode } = h.load(path.resolve(__dirname, "../src/context/workflow-provider.tsx"));
   const november = new Date(2026, 10, 22, 9, 0, 0);
   const december = new Date(2026, 11, 1, 9, 0, 0);
   const existing = [
@@ -709,7 +709,7 @@ test("new Sample Numbers use a monthly YYMMNNN sequence without changing stored 
   assert.equal(nextOrderCode(existing, december), "2612001");
   assert.equal(existing[3].no, "PSR#260860");
 
-  const { createEmptyProjectFormDraft } = h.load(path.resolve(__dirname, "../src/app/orders/components/project-form-config.ts"));
+  const { createEmptyProjectFormDraft } = h.load(path.resolve(__dirname, "../src/app/(workspace)/orders/components/project-form-config.ts"));
   const values = createEmptyProjectFormDraft();
   values.preparationType = "converting";
   values.convertingRoute = "by_design";
@@ -727,7 +727,7 @@ test("new Sample Numbers use a monthly YYMMNNN sequence without changing stored 
 
 test("legacy PSR Sample Numbers migrate to monthly Sample Numbers without changing project IDs or lineage", () => {
   const h = workflowHarness();
-  const { migrateLegacyProjectCodes } = h.load(path.resolve(__dirname, "../src/components/workflow/workflow-provider.tsx"));
+  const { migrateLegacyProjectCodes } = h.load(path.resolve(__dirname, "../src/context/workflow-provider.tsx"));
   const original = structuredClone(h.api().orders[0]);
   const legacy = {
     ...original,
@@ -776,7 +776,7 @@ for (const kinds of [[], ["rubber"], ["tooling"], ["rubber", "tooling"]]) {
           assert.equal(h.queue.materialRequestQueueEntries(project).length, 0);
           assert.equal(project.materialRequests.at(-1).remark, "MI latest input");
           assert.equal(project.processHistory.filter((item) => item.changeSummary === "Moved to Sample Process.").length, 1);
-          const { SampleProgressDetails } = h.load(path.resolve(__dirname, "../src/components/workflow/sample-progress-details.tsx"));
+          const { SampleProgressDetails } = h.load(path.resolve(__dirname, "../src/components/shared/workflow/details/sample-progress-details.tsx"));
           const html = require("react-dom/server").renderToStaticMarkup(SampleProgressDetails({ order: project }));
           for (const kind of kinds) assert.ok(html.includes(kind + " latest input"));
           assert.ok(html.includes("MI latest input"));
@@ -848,7 +848,7 @@ for (const status of ["released", "received"]) {
     assert.equal(h.api().orders.length, 1);
     assert.equal(completed.materialRequests.at(-1).status, status);
     assert.equal(h.queue.materialRequestQueueEntries(completed).length, 0);
-    const { SampleProgressDetails } = h.load(path.resolve(__dirname, "../src/components/workflow/sample-progress-details.tsx"));
+    const { SampleProgressDetails } = h.load(path.resolve(__dirname, "../src/components/shared/workflow/details/sample-progress-details.tsx"));
     const html = require("react-dom/server").renderToStaticMarkup(SampleProgressDetails({ order: completed }));
     assert.ok(html.includes("MI latest input"));
     assert.ok(!html.includes("Tooling Details"));
@@ -876,7 +876,7 @@ test("repeat orders after Sample Progress retain a single project without reente
 
 test("Converting completion filters distinguish drafts, independent completions, repeat orders, and cancellation", () => {
   const h = workflowHarness();
-  const { normalizePersistedOrder } = h.load(path.resolve(__dirname, "../src/components/workflow/workflow-provider.tsx"));
+  const { normalizePersistedOrder } = h.load(path.resolve(__dirname, "../src/context/workflow-provider.tsx"));
   const latest = () => normalizePersistedOrder(JSON.parse(JSON.stringify(h.api().orders[0])));
   h.start(["tooling", "rubber"]);
   h.save("tooling", false);
@@ -1323,7 +1323,7 @@ test("received manual tooling remains independent from project history", () => {
 
 test("new Offset projects route to Prepress automatically without changing identity or master data", () => {
   const h = workflowHarness();
-  const { createEmptyProjectFormDraft } = h.load(path.resolve(__dirname, "../src/app/orders/components/project-form-config.ts"));
+  const { createEmptyProjectFormDraft } = h.load(path.resolve(__dirname, "../src/app/(workspace)/orders/components/project-form-config.ts"));
   const values = createEmptyProjectFormDraft();
   values.preparationType = "offset";
   values.mainData.component = "Offset carton";
@@ -1337,7 +1337,7 @@ test("new Offset projects route to Prepress automatically without changing ident
   h.api().addProject(values);
 
   const created = h.api().orders[0];
-  const { matchesProjectVisibility } = h.load(path.resolve(__dirname, "../src/lib/active-project.ts"));
+  const { matchesProjectVisibility } = h.load(path.resolve(__dirname, "../src/lib/workflow/shared/active-project.ts"));
   assert.equal(h.api().orders.length, countBefore + 1);
   assert.equal(created.stage, "offset-prepress");
   assert.equal(matchesProjectVisibility(created, "active"), true);
@@ -1375,7 +1375,7 @@ test("Offset Prepress edit saves its own details without bypassing the preparati
       offsetHandoffRemark: "Incoming handoff",
     },
   }];
-  const { offsetPreparationSnapshot } = h.load(path.resolve(__dirname, "../src/lib/offset-readiness.ts"));
+  const { offsetPreparationSnapshot } = h.load(path.resolve(__dirname, "../src/lib/workflow/workspace/offset/offset-readiness.ts"));
   const initialSnapshot = offsetPreparationSnapshot(h.api().orders[0], "prepress");
   const values = {
     noJoPnCode: "JO-01",
@@ -1405,7 +1405,7 @@ test("Offset Prepress edit saves its own details without bypassing the preparati
   assert.equal(saved.workflow.offsetHandoffRemark, "Incoming handoff");
   assert.ok(saved.processHistory.some((entry) => entry.process === "offset_prepress" && entry.remark === "Waiting material"));
 
-  const { normalizePersistedOrder } = h.load(path.resolve(__dirname, "../src/components/workflow/workflow-provider.tsx"));
+  const { normalizePersistedOrder } = h.load(path.resolve(__dirname, "../src/context/workflow-provider.tsx"));
   const reloaded = normalizePersistedOrder(JSON.parse(JSON.stringify(saved)));
   assert.equal(reloaded.offsetPrepress.fgQuantity, "900");
   assert.equal(reloaded.offsetPrepress.proofColor, "Waiting");
@@ -1424,8 +1424,8 @@ test("Offset Prepress edit saves its own details without bypassing the preparati
 });
 
 test("Edit Prepress maps project master fields read-only and exposes only approved status choices", () => {
-  const modalSource = fs.readFileSync(path.resolve(__dirname, "../src/app/offset/components/offset-prepress-modal.tsx"), "utf8");
-  const detailsSource = fs.readFileSync(path.resolve(__dirname, "../src/components/workflow/offset-prepress-details.tsx"), "utf8");
+  const modalSource = fs.readFileSync(path.resolve(__dirname, "../src/app/(workspace)/offset/components/offset-prepress-modal.tsx"), "utf8");
+  const detailsSource = fs.readFileSync(path.resolve(__dirname, "../src/components/workspace/offset/prepress/offset-prepress-details.tsx"), "utf8");
 
   for (const masterField of [
     "order.no", "order.mainData.mcNo", "order.mainData.custName", "order.mainData.component",
@@ -1439,8 +1439,8 @@ test("Edit Prepress maps project master fields read-only and exposes only approv
 });
 
 test("target queue Status columns use saved record status and the preceding-stage remark without badges", () => {
-  const tableSource = fs.readFileSync(path.resolve(__dirname, "../src/components/workflow/order-table.tsx"), "utf8");
-  const stageSource = fs.readFileSync(path.resolve(__dirname, "../src/components/workflow/workflow-stage-view.tsx"), "utf8");
+  const tableSource = fs.readFileSync(path.resolve(__dirname, "../src/components/shared/workflow/tables/order-table.tsx"), "utf8");
+  const stageSource = fs.readFileSync(path.resolve(__dirname, "../src/components/shared/workflow/views/workflow-stage-view.tsx"), "utf8");
   assert.match(tableSource, /type QueueStatusPresentation = "tooling" \| "rubber" \| "material" \| "offset-prepress" \| "offset-material" \| "offset-tooling"/);
   assert.match(tableSource, /order\.materialRequests\.at\(-1\)\?\.status \?\? "draft"/);
   assert.match(tableSource, /offsetPreparationStatusLabel\(record.status\)/);
@@ -1488,7 +1488,7 @@ test("Offset retains only the relevant handoff remark for each destination stage
   assert.equal(project.workflow.offsetHandoffRemark, "Waiting proof color");
   assert.equal(project.mainData.remark, "Master project remark");
 
-  const { offsetPlanSnapshot } = h.load(path.resolve(__dirname, "../src/lib/offset-readiness.ts"));
+  const { offsetPlanSnapshot } = h.load(path.resolve(__dirname, "../src/lib/workflow/workspace/offset/offset-readiness.ts"));
   assert.equal(h.api().submitOffsetMaterialPreparation(project.id, { rows: [], remark: "Waiting material" },
     offsetPlanSnapshot(project)), "");
   project = h.api().orders[0];
