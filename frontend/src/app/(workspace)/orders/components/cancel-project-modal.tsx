@@ -6,7 +6,7 @@ import { Icon } from "@/components/ui/icon";
 
 export type CancelProjectModalProps = {
   onClose: () => void;
-  onConfirm: (reason: string) => string | void;
+  onConfirm: (reason: string) => string | void | Promise<string | void>;
 };
 
 /**
@@ -33,7 +33,7 @@ export function CancelProjectModal({
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [onClose]);
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmedReason = reason.trim();
 
@@ -42,7 +42,7 @@ export function CancelProjectModal({
       return;
     }
 
-    setError(onConfirm(trimmedReason) || "");
+    setError(await onConfirm(trimmedReason) || "");
   };
 
   return (

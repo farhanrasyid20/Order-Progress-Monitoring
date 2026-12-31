@@ -4,6 +4,8 @@ import { workflowStageDetails } from "@/context/workflow-provider";
 import { Icon } from "@/components/ui/icon";
 import { evaluateOffsetReadiness } from "@/lib/workflow/workspace/offset/offset-readiness";
 import type { Order } from "@/types/order";
+import { hasActiveDrawing } from "@/lib/workflow/workspace/incoming-design/drawing-availability";
+import { announceDrawingRequired, isDrawingRequired } from "@/lib/workflow/shared/drawing-required";
 
 export type IncomingOrdersTableProps = {
   orders: Order[];
@@ -180,6 +182,9 @@ export function IncomingOrdersTable({ orders, onShowDetails }: IncomingOrdersTab
           </td>
           <td className="incoming-status-cell">
             <strong>{workflowStatusLabel(order)}</strong>
+            {!hasActiveDrawing(order) ? isDrawingRequired(order)
+              ? <button type="button" className="incoming-drawing-warning incoming-drawing-warning-button" onClick={() => announceDrawingRequired(order)}>No Drawing</button>
+              : <span className="incoming-drawing-warning">No Drawing</span> : null}
             <span>Last update: {displayLastUpdate(order.updatedAt)}</span>
             {productionNotes ? <span className="incoming-production-note" title={productionNotes}>
               Production Notes: {productionNotes}

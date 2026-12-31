@@ -7,7 +7,7 @@ export function OffsetProjectDetails({ order }: { order: Order }) {
     mainData: order.mainData,
     entryType: order.lineage.entryType,
     previousProjectCode: order.lineage.sourceProjectNo ?? "",
-    preparationType: order.workflow.preparationType,
+    preparationType: order.workflow.preparationType ?? "",
     convertingRoute: order.workflow.convertingRoute ?? "",
     pic: order.pic === "-" ? "" : order.pic,
     projectDate: order.projectDate,

@@ -18,9 +18,11 @@ import { validateSampleAttachment } from "@/lib/storage/sample-attachment";
 import { canEditClosingStage, canManageFaReport, canReactivateFaReport, faAttachmentMetadata, isFaUpdateOnly, isFinishing, normalizeFaReport, validFaDate, validateFaReport } from "@/lib/workflow/finish-closing/fa-report/fa-report";
 import { cleanupFaFiles, loadFaFiles, saveFaFileBatch } from "@/lib/storage/fa-report-storage";
 import { orders as initialOrders } from "@/data/orders";
+import { api, csrf } from "@/lib/api/client";
 import { canUpdateDrawingStatus } from "@/lib/auth/permissions";
 import { drawingStatusOptions, getDrawingStatus } from "@/lib/workflow/workspace/incoming-design/drawing-status";
 import { canAddRepeatRequirement, convertingRequirementCanContinue, convertingRequirementEditError, convertingRequirementSnapshot, hasConvertingRequirementCompletion, validateConvertingRequirement, isParallelPreparationPending, isParallelPreparationComplete, isInRequirementQueue, materialRequestQueueEntries } from "@/lib/workflow/shared/requirement-queue";
+import { announceDrawingRequired } from "@/lib/workflow/shared/drawing-required";
 import { defaultOffsetPreparationStatus, isToolingStatus, normalizePreparationOrderStatus } from "@/lib/workflow/workspace/offset/offset-preparation-status";
 import {
   appendOffsetPreparationRecords,
@@ -263,31 +265,34 @@ const nextWorkflowStage: Partial<Record<WorkflowStage, WorkflowStage>> = {
 
 export type WorkflowOrdersContextValue = {
   currentUserRole: ProjectRole;
+  backendProjectIds?: string[];
   updateDrawingStatus: (projectId: string, status: DrawingStatus) => void;
   orders: Order[];
   manualOffsetToolingRecords: ManualOffsetToolingRecord[];
   nextProjectCode: string;
-  addProject: (values: ProjectFormValues) => string;
-  editProject: (orderNo: string, values: ProjectFormValues, source?: "offset-prepress") => string;
+  addProject: (values: ProjectFormValues) => string | Promise<string>;
+  editProject: (orderNo: string, values: ProjectFormValues, source?: "offset-prepress", draftAction?: "save" | "activate") => string | Promise<string>;
+  refreshBackendProjects?: () => Promise<void>;
   createStandaloneRequirementOrder: (
     kind: StandaloneRequirementKind,
     values: StandaloneRequirementOrderValues,
     continueWorkflow: boolean,
-  ) => string;
+  ) => string | Promise<string>;
   completeIncomingPreparation: (
     orderNo: string,
     values: PreparationWorkflowUpdate,
-  ) => string;
+  ) => string | Promise<string>;
   /** Updates the first Incoming Design tooling/rubber detail without changing the workflow stage. */
   updateIncomingRequirementDetails: (
     orderNo: string,
     kind: PreparationOrderKind,
     values: RequirementUpdateValues,
     snapshot?: string,
-  ) => string;
-  submitDrawing: (orderNo: string, values: DrawingSubmission) => void;
+  ) => string | Promise<string>;
+  submitDrawing: (orderNo: string, values: DrawingSubmission) => void | Promise<string>;
+  replaceDrawing?: (orderId: string, file: File) => Promise<string>;
   completeDesignDecision: (orderNo: string, decision: DesignDecision) => void;
-  cancelIncomingProject: (orderId: string, reason: string) => string;
+  cancelIncomingProject: (orderId: string, reason: string) => string | Promise<string>;
   cancelProject: (orderId: string, reason: string) => void;
   updateOrder: (orderNo: string, values: Partial<OrderFormValues>) => void;
   saveToolingRequirement: (
@@ -296,47 +301,47 @@ export type WorkflowOrdersContextValue = {
     continueWorkflow: boolean,
     saveMode?: "draft" | "repeat",
     snapshot?: string,
-  ) => string;
+  ) => string | Promise<string>;
   saveRubberRequirement: (
     orderNo: string,
     values: RequirementUpdateValues,
     continueWorkflow: boolean,
     saveMode?: "draft" | "repeat",
     snapshot?: string,
-  ) => string;
+  ) => string | Promise<string>;
   saveMaterialRequest: (
     orderNo: string,
     values: MaterialRequestValues,
     continueWorkflow: boolean,
-  ) => void;
+  ) => void | Promise<string>;
   saveOffsetSpk: (
     orderNo: string,
     values: OffsetSpkValues,
     continueWorkflow: boolean,
-  ) => void;
+  ) => void | Promise<string>;
   saveOffsetPrepress: OffsetPreparationSave<OffsetPrepressValues>;
   saveOffsetMaterial: OffsetPreparationSave<MaterialRequestValues>;
   /** Saves only the submitted Varnish monitoring branch; it never advances the project. */
   saveOffsetVarnish: OffsetPreparationSave<OffsetVarnishValues>;
-  completeOffsetPrinting: (projectId: string, notes: string, expectedUpdatedAt: string, statuses: OffsetPrintingStatuses) => string;
-  saveOffsetPrinting: (projectId: string, notes: string, expectedUpdatedAt: string, statuses: OffsetPrintingStatuses) => string;
+  completeOffsetPrinting: (projectId: string, notes: string, expectedUpdatedAt: string, statuses: OffsetPrintingStatuses) => string | Promise<string>;
+  saveOffsetPrinting: (projectId: string, notes: string, expectedUpdatedAt: string, statuses: OffsetPrintingStatuses) => string | Promise<string>;
   /** Saves only the Offset parallel-preparation plan; it never moves a workflow stage. */
-  saveOffsetPreparationPlan: (projectId: string, values: OffsetPreparationPlanValues, expectedSnapshot: string) => Order | string;
+  saveOffsetPreparationPlan: (projectId: string, values: OffsetPreparationPlanValues, expectedSnapshot: string) => Order | string | Promise<Order | string>;
   /** Submits all selected branches together and opens the MI queue. */
-  submitOffsetMaterialPreparation: (projectId: string, values: OffsetPreparationSubmission, expectedSnapshot: string) => string;
+  submitOffsetMaterialPreparation: (projectId: string, values: OffsetPreparationSubmission, expectedSnapshot: string) => string | Promise<string>;
   saveOffsetTooling: OffsetPreparationSave<OffsetToolingValues>;
   createOffsetTooling: (orderNo: string, values: OffsetToolingValues) => string;
-  updateOffsetTooling: (orderNo: string, toolingId: string, values: OffsetToolingValues, snapshot?: string) => string;
-  createManualOffsetTooling: (values: ManualOffsetToolingValues) => void;
-  updateManualOffsetTooling: (toolingId: string, values: ManualOffsetToolingValues) => void;
-  completeSampleDecision: (orderNo: string, decision: "approve" | "revision" | "cancel", pic: string, notes: string, attachment?: SampleAttachmentInput, expectedUpdatedAt?: string) => string;
-  returnQcRevision: (projectId: string, targets: WorkflowStage | readonly WorkflowStage[], notes: string, expectedUpdatedAt: string) => string;
-  returnSampleRevision: (projectId: string, targets: WorkflowStage | readonly WorkflowStage[], notes: string, expectedUpdatedAt: string, attachment?: SampleAttachmentInput) => string;
-  addArchivedSampleAttachment: (projectId: string, attachment: SampleAttachmentInput, expectedUpdatedAt: string) => string;
-  saveFaReport: (projectId: string, values: FaReportValues, files: FaAttachmentInput[], expectedUpdatedAt: string) => Promise<string>;
-  reactivateFaReport: (projectId: string, expectedUpdatedAt: string) => string;
+  updateOffsetTooling: (orderNo: string, toolingId: string, values: OffsetToolingValues, snapshot?: string) => string | Promise<string>;
+  createManualOffsetTooling: (values: ManualOffsetToolingValues) => void | Promise<string>;
+  updateManualOffsetTooling: (toolingId: string, values: ManualOffsetToolingValues) => void | Promise<string>;
+  completeSampleDecision: (orderNo: string, decision: "approve" | "revision" | "cancel", pic: string, notes: string, attachment?: SampleAttachmentInput, expectedUpdatedAt?: string) => string | Promise<string>;
+  returnQcRevision: (projectId: string, targets: WorkflowStage | readonly WorkflowStage[], notes: string, expectedUpdatedAt: string) => string | Promise<string>;
+  returnSampleRevision: (projectId: string, targets: WorkflowStage | readonly WorkflowStage[], notes: string, expectedUpdatedAt: string, attachment?: SampleAttachmentInput) => string | Promise<string>;
+  addArchivedSampleAttachment: (projectId: string, attachment: SampleAttachmentInput, expectedUpdatedAt: string) => string | Promise<string>;
+  saveFaReport: (projectId: string, values: FaReportValues, files: FaAttachmentInput[], expectedUpdatedAt: string, attachmentOperation?: "replace_all") => Promise<string>;
+  reactivateFaReport: (projectId: string, expectedUpdatedAt: string) => string | Promise<string>;
   submitSample: (orderNo: string, submittedDate: string, expectedUpdatedAt?: string) => Promise<string>;
-  advanceOrder: (orderNo: string, values?: Partial<OrderFormValues>, sample?: SampleProgressValues) => void;
+  advanceOrder: (orderNo: string, values?: Partial<OrderFormValues>, sample?: SampleProgressValues) => void | Promise<string>;
   moveOrderToStage: (
     orderNo: string,
     stage: WorkflowStage,
@@ -345,7 +350,8 @@ export type WorkflowOrdersContextValue = {
 };
 
 const WorkflowOrdersContext = createContext<WorkflowOrdersContextValue | null>(null);
-type OffsetPreparationSave<T> = (projectId: string, values: T, action: OffsetPreparationSaveAction, expectedSnapshot: string) => string;
+const UnifiedWorkflowContext = createContext<WorkflowOrdersContextValue | null>(null);
+type OffsetPreparationSave<T> = (projectId: string, values: T, action: OffsetPreparationSaveAction, expectedSnapshot: string) => string | Promise<string>;
 type OffsetPreparationChange = (order: Order, timestamp: string) => Order | string;
 const offsetPreparationError = (result: Order | string) => typeof result === "string" ? result : "";
 const ordersStorageKey = "cots-workflow-orders-v1";
@@ -2763,16 +2769,316 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
 }
 
 export function useWorkflowOrders() {
+  const unified = useContext(UnifiedWorkflowContext);
   const context = useContext(WorkflowOrdersContext);
 
-  if (!context) {
+  if (!unified && !context) {
     throw new Error("useWorkflowOrders must be used inside WorkflowOrdersProvider.");
   }
 
-  return context;
+  return unified ?? context!;
 }
 
 /** Read-only Details can use this when rendered without the application provider. */
 export function useOptionalWorkflowOrders() {
-  return useContext(WorkflowOrdersContext);
+  const unified = useContext(UnifiedWorkflowContext);
+  const legacy = useContext(WorkflowOrdersContext);
+  return unified ?? legacy;
+}
+
+/** Combines backend-owned projects with untouched legacy browser projects. */
+export function BackendProjectsProvider({ children, enabled }: { children: ReactNode; enabled: boolean }) {
+  const legacy = useContext(WorkflowOrdersContext);
+  if (!legacy) throw new Error("BackendProjectsProvider requires WorkflowOrdersProvider");
+  const [backendOrders, setBackendOrders] = useState<Order[]>([]);
+  const [backendManualTooling, setBackendManualTooling] = useState<ManualOffsetToolingRecord[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    if (!enabled) return () => { active = false; };
+    api<{ data: { projects: Order[] } }>("/projects")
+      .then((response) => { if (active) { setBackendOrders(response.data.projects); setLoadError(null); } })
+      .catch(() => { if (active) setLoadError("Projects could not be loaded from the server."); });
+    return () => { active = false; };
+  }, [enabled]);
+  useEffect(() => {
+    let active = true;
+    if (!enabled || legacy.currentUserRole === "qc") return () => { active = false; };
+    api<{ data: { records: ManualOffsetToolingRecord[] } }>("/offset/manual-tooling")
+      .then((response) => { if (active) setBackendManualTooling(response.data.records); })
+      .catch(() => { if (active) setLoadError("Manual Offset Tooling could not be loaded from the server."); });
+    return () => { active = false; };
+  }, [enabled, legacy.currentUserRole]);
+  useEffect(() => { if (loadError) window.alert(loadError); }, [loadError]);
+  const backendIds = useMemo(() => new Set(backendOrders.map((order) => order.id)), [backendOrders]);
+  const backendProjectIds = useMemo(() => [...backendIds], [backendIds]);
+  const backendManualIds = useMemo(() => new Set(backendManualTooling.map((row) => row.id)), [backendManualTooling]);
+  const isBackend = (id: string) => backendIds.has(id) || backendOrders.some((order) => matchesOrder(order, id));
+  const backendProject = (id: string) => backendOrders.find((order) => matchesOrder(order, id));
+  const create = async (path: string, payload: object) => {
+    try {
+      await csrf();
+      const values = payload as ProjectFormValues;
+      const body = values.designFile ? new FormData() : JSON.stringify(payload);
+      if (body instanceof FormData) {
+        const { designFile, ...fields } = values;
+        body.append("payload", JSON.stringify(fields));
+        body.append("designFile", designFile!);
+      }
+      const response = await api<{ data: { project: Order } }>(path, { method: "POST", body });
+      setBackendOrders((current) => [response.data.project, ...current]);
+      return "";
+    } catch { return "Project could not be saved to the server."; }
+  };
+  const mutateProject = async (id: string, action: string, values: object): Promise<Order | string> => {
+    const project = backendOrders.find((order) => matchesOrder(order, id));
+    if (!project || project.lockVersion === undefined) return "Project changed. Reload and try again.";
+    try {
+      await csrf();
+      const file = (values as ProjectFormValues).designFile;
+      const body = file ? new FormData() : JSON.stringify({ action, lockVersion: project.lockVersion, values });
+      if (body instanceof FormData) {
+        const { designFile, ...fields } = values as ProjectFormValues;
+        body.append("action", action);
+        body.append("lockVersion", String(project.lockVersion));
+        body.append("values", JSON.stringify(fields));
+        body.append("designFile", designFile!);
+      }
+      const response = await api<{ data: { project: Order } }>(`/projects/${encodeURIComponent(project.id)}/actions`, {
+        method: "POST", body,
+      });
+      setBackendOrders((current) => current.map((order) => order.id === project.id ? response.data.project : order));
+      if (["save_requirement", "save_material_request", "offset_prepress", "offset_material", "offset_tooling", "offset_varnish", "offset_plan_submit"].includes(action)) {
+        window.setTimeout(() => announceDrawingRequired(response.data.project), 0);
+      }
+      return response.data.project;
+    } catch (error) {
+      return error instanceof Error && error.message === "API 409"
+        ? "Project data changed. Reopen the form and try again."
+        : "Project could not be saved to the server. Reload and try again.";
+    }
+  };
+  const mutate = async (id: string, action: string, values: object): Promise<string> => {
+    const result = await mutateProject(id, action, values);
+    return typeof result === "string" ? result : "";
+  };
+  const sampleBlob = (attachment: SampleAttachmentInput) => new Blob([
+    Uint8Array.from(atob(attachment.base64), (character) => character.charCodeAt(0)),
+  ], { type: attachment.mimeType || "application/octet-stream" });
+  const mutateWithSample = async (id: string, action: string, values: object, attachment: SampleAttachmentInput): Promise<string> => {
+    const project = backendProject(id);
+    if (!project || project.lockVersion === undefined) return "Project changed. Reload and try again.";
+    try {
+      await csrf();
+      const body = new FormData();
+      body.append("action", action); body.append("lockVersion", String(project.lockVersion)); body.append("values", JSON.stringify(values));
+      body.append("sampleFile", sampleBlob(attachment), attachment.name);
+      const response = await api<{ data: { project: Order } }>(`/projects/${encodeURIComponent(project.id)}/actions`, { method: "POST", body });
+      setBackendOrders((current) => current.map((order) => order.id === project.id ? response.data.project : order));
+      return "";
+    } catch (error) {
+      return error instanceof Error && error.message === "API 409"
+        ? "Project data changed. Reopen the form and try again."
+        : "Sample file or decision could not be saved to the server. Reload and try again.";
+    }
+  };
+  const attachArchivedSample = async (id: string, attachment: SampleAttachmentInput, expectedUpdatedAt: string): Promise<string> => {
+    const project = backendProject(id);
+    if (!project || project.updatedAt !== expectedUpdatedAt || project.lockVersion === undefined) return "Project data changed. Reopen the form and try again.";
+    try {
+      await csrf();
+      const body = new FormData(); body.append("lockVersion", String(project.lockVersion));
+      body.append("sampleFile", sampleBlob(attachment), attachment.name);
+      const response = await api<{ data: { project: Order } }>(`/projects/${encodeURIComponent(project.id)}/sample-file`, { method: "POST", body });
+      setBackendOrders((current) => current.map((order) => order.id === project.id ? response.data.project : order));
+      return "";
+    } catch (error) {
+      return error instanceof Error && error.message === "API 409"
+        ? "Project data changed. Reopen the form and try again."
+        : "Sample file could not be saved to the server. Reload and try again.";
+    }
+  };
+  const saveBackendFa = async (id: string, values: FaReportValues, files: FaAttachmentInput[], expectedUpdatedAt: string, attachmentOperation?: "replace_all"): Promise<string> => {
+    const project = backendProject(id);
+    if (!project || project.updatedAt !== expectedUpdatedAt || project.lockVersion === undefined) return "This FA Report changed or is locked. Reopen the form.";
+    const validation = validateFaReport(values, files, isFaUpdateOnly(project));
+    if (validation) return validation;
+    try {
+      await csrf();
+      const body = new FormData();
+      const refs = files.map((file) => ({ id: file.id, ...(file.assetId ? { assetId: file.assetId } : {}) }));
+      let uploadIndex = 0;
+      files.forEach((file, index) => {
+        if (file.assetId) return;
+        const bytes = Uint8Array.from(atob(file.base64), (character) => character.charCodeAt(0));
+        body.append(`faFiles[${uploadIndex}]`, new Blob([bytes], { type: file.mimeType || "application/octet-stream" }), file.name);
+        refs[index] = { ...refs[index], uploadIndex } as (typeof refs)[number];
+        uploadIndex += 1;
+      });
+      body.append("action", "fa_save");
+      body.append("lockVersion", String(project.lockVersion));
+      body.append("values", JSON.stringify({ report: values, files: refs, attachmentOperation }));
+      const response = await api<{ data: { project: Order } }>(`/projects/${encodeURIComponent(project.id)}/actions`, { method: "POST", body });
+      setBackendOrders((current) => current.map((order) => order.id === project.id ? response.data.project : order));
+      return "";
+    } catch { return "FA Report could not be saved to the server. Reload and try again."; }
+  };
+  const fire = (promise: Promise<string>) => { void promise.then((error) => { if (error) window.alert(error); }); };
+  const merged = useMemo(() => [...backendOrders, ...legacy.orders.filter((order) => !backendIds.has(order.id))], [backendOrders, backendIds, legacy.orders]);
+  const value = {
+    ...legacy,
+    orders: merged,
+    manualOffsetToolingRecords: [...backendManualTooling, ...legacy.manualOffsetToolingRecords.filter((row) => !backendManualIds.has(row.id))],
+    backendProjectIds,
+    nextProjectCode: nextOrderCode(merged),
+    addProject: (values: ProjectFormValues) => create("/projects", values),
+    createStandaloneRequirementOrder: (kind: StandaloneRequirementKind, values: StandaloneRequirementOrderValues, continueWorkflow: boolean) => create("/projects/standalone", { kind, ...values, continueWorkflow }),
+    editProject: (id: string, values: ProjectFormValues, source?: "offset-prepress", draftAction?: "save" | "activate") => isBackend(id)
+      ? mutate(id, draftAction === "save" ? "draft_save" : draftAction === "activate" ? "draft_activate" : "edit", { ...values, source })
+      : legacy.editProject(id, values, source),
+    refreshBackendProjects: async () => {
+      const response = await api<{ data: { projects: Order[] } }>("/projects");
+      setBackendOrders(response.data.projects);
+    },
+    completeIncomingPreparation: (id: string, values: PreparationWorkflowUpdate) => isBackend(id) ? mutate(id, "preparation", values) : legacy.completeIncomingPreparation(id, values),
+    updateIncomingRequirementDetails: (id: string, kind: PreparationOrderKind, values: RequirementUpdateValues, snapshot?: string) =>
+      isBackend(id) ? mutate(id, "incoming_requirement_update", { kind, detail: values, snapshot }) : legacy.updateIncomingRequirementDetails(id, kind, values, snapshot),
+    cancelIncomingProject: (id: string, reason: string) => isBackend(id) ? mutate(id, "cancel", { reason }) : legacy.cancelIncomingProject(id, reason),
+    cancelProject: (id: string, reason: string) => isBackend(id) ? fire(mutate(id, "cancel", { reason })) : legacy.cancelProject(id, reason),
+    updateDrawingStatus: (id: string, status: DrawingStatus) => isBackend(id) ? fire(mutate(id, "drawing_status", { status })) : legacy.updateDrawingStatus(id, status),
+    submitDrawing: (id: string, values: DrawingSubmission) => isBackend(id) ? mutate(id, "submit_drawing", values) : legacy.submitDrawing(id, values),
+    replaceDrawing: async (id: string, file: File) => {
+      const project = backendProject(id);
+      if (!project || project.lockVersion === undefined) return "Project changed. Reload and try again.";
+      try {
+        await csrf();
+        const body = new FormData(); body.append("lockVersion", String(project.lockVersion)); body.append("designFile", file);
+        const response = await api<{ data: { project: Order } }>(`/projects/${encodeURIComponent(id)}/drawing`, { method: "POST", body });
+        setBackendOrders((current) => current.map((order) => order.id === id ? response.data.project : order));
+        return "";
+      } catch { return "Drawing could not be replaced. Reload and try again."; }
+    },
+    completeDesignDecision: (id: string, decision: DesignDecision) => isBackend(id) ? fire(mutate(id, "design_decision", { decision })) : legacy.completeDesignDecision(id, decision),
+    saveToolingRequirement: (id: string, values: RequirementUpdateValues, continueWorkflow: boolean, saveMode: "draft" | "repeat" = "draft", snapshot?: string) =>
+      isBackend(id) ? mutate(id, "save_requirement", { kind: "tooling", detail: values, continueWorkflow, saveMode, snapshot }) : legacy.saveToolingRequirement(id, values, continueWorkflow, saveMode, snapshot),
+    saveRubberRequirement: (id: string, values: RequirementUpdateValues, continueWorkflow: boolean, saveMode: "draft" | "repeat" = "draft", snapshot?: string) =>
+      isBackend(id) ? mutate(id, "save_requirement", { kind: "rubber", detail: values, continueWorkflow, saveMode, snapshot }) : legacy.saveRubberRequirement(id, values, continueWorkflow, saveMode, snapshot),
+    saveMaterialRequest: (id: string, values: MaterialRequestValues, continueWorkflow: boolean) =>
+      isBackend(id) ? mutate(id, "save_material_request", { detail: values, continueWorkflow }) : legacy.saveMaterialRequest(id, values, continueWorkflow),
+    saveOffsetSpk: (id: string, values: OffsetSpkValues, continueWorkflow: boolean) =>
+      isBackend(id) ? mutate(id, "offset_spk", { detail: values, continueWorkflow }) : legacy.saveOffsetSpk(id, values, continueWorkflow),
+    createManualOffsetTooling: async (values: ManualOffsetToolingValues) => {
+      try {
+        await csrf();
+        const response = await api<{ data: { record: ManualOffsetToolingRecord } }>("/offset/manual-tooling", { method: "POST", body: JSON.stringify(values) });
+        setBackendManualTooling((current) => [...current, response.data.record]);
+        return "";
+      } catch { return "Manual Offset Tooling could not be saved to the server."; }
+    },
+    updateManualOffsetTooling: (id: string, values: ManualOffsetToolingValues) => {
+      if (legacy.manualOffsetToolingRecords.some((row) => row.id === id)) return legacy.updateManualOffsetTooling(id, values);
+      if (!backendManualIds.has(id)) return "Tooling record could not be loaded from the server. Reload and try again.";
+      const record = backendManualTooling.find((row) => row.id === id);
+      if (!record) return "Tooling record changed. Reload and try again.";
+      return (async () => {
+        try {
+          await csrf();
+          const response = await api<{ data: { record: ManualOffsetToolingRecord } }>(`/offset/manual-tooling/${encodeURIComponent(id)}`, {
+            method: "PUT", body: JSON.stringify({ ...values, expectedSnapshot: JSON.stringify(record) }),
+          });
+          setBackendManualTooling((current) => current.map((row) => row.id === id ? response.data.record : row));
+          return "";
+        } catch { return "Manual Offset Tooling changed or could not be saved. Reload and try again."; }
+      })();
+    },
+    saveOffsetPreparationPlan: (id: string, values: OffsetPreparationPlanValues, expectedSnapshot: string) => {
+      if (!isBackend(id)) return legacy.saveOffsetPreparationPlan(id, values, expectedSnapshot);
+      const project = backendProject(id);
+      return project && offsetPlanSnapshot(project) === expectedSnapshot
+        ? mutateProject(id, "offset_plan_draft", { plan: values }) : "Preparation plan changed. Reopen Details and try again.";
+    },
+    submitOffsetMaterialPreparation: (id: string, values: OffsetPreparationSubmission, expectedSnapshot: string) => {
+      if (!isBackend(id)) return legacy.submitOffsetMaterialPreparation(id, values, expectedSnapshot);
+      const project = backendProject(id);
+      return project && offsetPlanSnapshot(project) === expectedSnapshot
+        ? mutate(id, "offset_plan_submit", values) : "Preparation plan changed. Reopen Details and try again.";
+    },
+    saveOffsetPrepress: (id: string, values: OffsetPrepressValues, action: OffsetPreparationSaveAction, snapshot: string) => {
+      if (!isBackend(id)) return legacy.saveOffsetPrepress(id, values, action, snapshot);
+      const project = backendProject(id);
+      return project && offsetPreparationSnapshot(project, "prepress") === snapshot
+        ? mutate(id, "offset_prepress", { detail: values, saveAction: action }) : "Prepress data changed. Reopen the editor and try again.";
+    },
+    saveOffsetMaterial: (id: string, values: MaterialRequestValues, action: OffsetPreparationSaveAction, snapshot: string) => {
+      if (!isBackend(id)) return legacy.saveOffsetMaterial(id, values, action, snapshot);
+      const project = backendProject(id);
+      return project && offsetPreparationSnapshot(project, "material") === snapshot
+        ? mutate(id, "offset_material", { detail: values, saveAction: action }) : "Material data changed. Reopen the editor and try again.";
+    },
+    saveOffsetTooling: (id: string, values: OffsetToolingValues, action: OffsetPreparationSaveAction, snapshot: string) => {
+      if (!isBackend(id)) return legacy.saveOffsetTooling(id, values, action, snapshot);
+      const project = backendProject(id);
+      return project && offsetPreparationSnapshot(project, "tooling") === snapshot
+        ? mutate(id, "offset_tooling", { detail: values, saveAction: action }) : "Tooling data changed. Reopen the editor and try again.";
+    },
+    saveOffsetVarnish: (id: string, values: OffsetVarnishValues, action: OffsetPreparationSaveAction, snapshot: string) => {
+      if (!isBackend(id)) return legacy.saveOffsetVarnish(id, values, action, snapshot);
+      const project = backendProject(id);
+      return project && offsetVarnishSnapshot(project) === snapshot
+        ? mutate(id, "offset_varnish", { detail: values, saveAction: action }) : "Varnish data changed. Reopen the editor and try again.";
+    },
+    saveOffsetPrinting: (id: string, notes: string, expectedUpdatedAt: string, statuses: OffsetPrintingStatuses) => {
+      if (!isBackend(id)) return legacy.saveOffsetPrinting(id, notes, expectedUpdatedAt, statuses);
+      return backendProject(id)?.updatedAt === expectedUpdatedAt
+        ? mutate(id, "offset_printing", { notes, statuses, complete: false }) : "Printing data changed. Reopen the editor and try again.";
+    },
+    completeOffsetPrinting: (id: string, notes: string, expectedUpdatedAt: string, statuses: OffsetPrintingStatuses) => {
+      if (!isBackend(id)) return legacy.completeOffsetPrinting(id, notes, expectedUpdatedAt, statuses);
+      return backendProject(id)?.updatedAt === expectedUpdatedAt
+        ? mutate(id, "offset_printing", { notes, statuses, complete: true }) : "Printing data changed. Reopen the editor and try again.";
+    },
+    createOffsetTooling: (id: string, values: OffsetToolingValues) =>
+      isBackend(id) ? "Submit the Tooling branch from Prepress first." : legacy.createOffsetTooling(id, values),
+    updateOffsetTooling: (id: string, toolingId: string, values: OffsetToolingValues, snapshot?: string) => {
+      if (!isBackend(id)) return legacy.updateOffsetTooling(id, toolingId, values, snapshot);
+      const project = backendProject(id);
+      return project?.offsetToolingId === toolingId && offsetPreparationSnapshot(project, "tooling") === snapshot
+        ? mutate(id, "offset_tooling", { detail: values, saveAction: "draft" }) : "Tooling data changed. Reopen the editor and try again.";
+    },
+    updateOrder: (id: string, values: Partial<OrderFormValues>) => isBackend(id)
+      ? window.alert("This backend workflow action is not available at this stage.") : legacy.updateOrder(id, values),
+    moveOrderToStage: (id: string, stage: WorkflowStage, values?: Partial<OrderFormValues>) => isBackend(id)
+      ? window.alert("Backend workflow stage changes require a verified server action.") : legacy.moveOrderToStage(id, stage, values),
+    completeSampleDecision: (id: string, decision: "approve" | "revision" | "cancel", pic: string, notes: string, attachment?: SampleAttachmentInput, expectedUpdatedAt?: string) =>
+      isBackend(id) ? backendProject(id)?.updatedAt === expectedUpdatedAt ?
+        attachment ? mutateWithSample(id, "sample_decision", { decision, pic, notes }, attachment) : mutate(id, "sample_decision", { decision, pic, notes })
+        : "Project data changed. Reopen the form and try again."
+        : legacy.completeSampleDecision(id, decision, pic, notes, attachment, expectedUpdatedAt),
+    returnQcRevision: (id: string, targets: WorkflowStage | readonly WorkflowStage[], notes: string, expectedUpdatedAt: string) =>
+      isBackend(id) ? backendProject(id)?.updatedAt === expectedUpdatedAt ? mutate(id, "qc_revision", { targets, notes }) : "Project data changed. Reopen the form and try again."
+        : legacy.returnQcRevision(id, targets, notes, expectedUpdatedAt),
+    returnSampleRevision: (id: string, targets: WorkflowStage | readonly WorkflowStage[], notes: string, expectedUpdatedAt: string, attachment?: SampleAttachmentInput) =>
+      isBackend(id) ? backendProject(id)?.updatedAt === expectedUpdatedAt ?
+        attachment ? mutateWithSample(id, "sample_revision", { targets, notes }, attachment) : mutate(id, "sample_revision", { targets, notes })
+        : "Project data changed. Reopen the form and try again."
+        : legacy.returnSampleRevision(id, targets, notes, expectedUpdatedAt, attachment),
+    addArchivedSampleAttachment: (id: string, attachment: SampleAttachmentInput, expectedUpdatedAt: string) =>
+      isBackend(id) ? attachArchivedSample(id, attachment, expectedUpdatedAt) : legacy.addArchivedSampleAttachment(id, attachment, expectedUpdatedAt),
+    saveFaReport: (id: string, values: FaReportValues, files: FaAttachmentInput[], expectedUpdatedAt: string, attachmentOperation?: "replace_all") =>
+      isBackend(id) ? saveBackendFa(id, values, files, expectedUpdatedAt, attachmentOperation) : legacy.saveFaReport(id, values, files, expectedUpdatedAt),
+    reactivateFaReport: (id: string, expectedUpdatedAt: string) =>
+      isBackend(id) ? backendProject(id)?.updatedAt === expectedUpdatedAt ? mutate(id, "fa_reactivate", {}) : "This FA Report is no longer eligible for reactivation."
+        : legacy.reactivateFaReport(id, expectedUpdatedAt),
+    submitSample: (id: string, submittedDate: string, expectedUpdatedAt?: string) =>
+      isBackend(id) ? expectedUpdatedAt && backendProject(id)?.updatedAt !== expectedUpdatedAt ? Promise.resolve("This sample submission changed or is locked.") : mutate(id, "sample_submit", { submittedDate })
+        : legacy.submitSample(id, submittedDate, expectedUpdatedAt),
+    advanceOrder: (id: string, values: Partial<OrderFormValues> = {}, sample?: SampleProgressValues) => {
+      if (!isBackend(id)) return legacy.advanceOrder(id, values, sample);
+      const project = backendOrders.find((order) => matchesOrder(order, id));
+      return project?.stage === "review-approval" ? mutate(id, "review_advance", values)
+        : project?.stage === "sample-progress" && sample ? mutate(id, "complete_sample_progress", { sample })
+        : project?.stage === "quality-control" ? mutate(id, "qc_advance", values) : Promise.resolve("This backend workflow action is not available yet.");
+    },
+  } as WorkflowOrdersContextValue;
+  return <UnifiedWorkflowContext.Provider value={value}>{children}</UnifiedWorkflowContext.Provider>;
 }

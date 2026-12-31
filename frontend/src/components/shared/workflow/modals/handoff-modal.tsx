@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useState, type FormEvent } from "react";
+import { useModalFocus } from "@/hooks/use-modal-focus";
 import { useWorkflowOrders } from "../../../../context/workflow-provider";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -31,6 +32,7 @@ export function HandoffModal({
   language = "id",
 }: HandoffModalProps) {
   const titleId = useId();
+  useModalFocus(`${titleId}-dialog`);
   const { advanceOrder, returnQcRevision } = useWorkflowOrders();
   const [pic] = useState(order.pic === "-" ? "" : order.pic);
   const [reference] = useState(`${order.no}-${referencePrefix}`);
@@ -48,19 +50,20 @@ export function HandoffModal({
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [onClose]);
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (order.stage === "quality-control" && decision === "revision") {
       if (!revisionTargets.length) { setError("Please select at least one revision destination."); return; }
-      const result = returnQcRevision(order.id, revisionTargets, notes, order.updatedAt);
+      const result = await returnQcRevision(order.id, revisionTargets, notes, order.updatedAt);
       if (result) { setError(result); return; }
       onClose();
       return;
     }
-    advanceOrder(order.id, {
+    const result = await advanceOrder(order.id, {
       pic,
       description: `${title}: ${reference}${notes.trim() ? ` - ${notes.trim()}` : ""}`,
     });
+    if (result) { setError(result); return; }
     onClose();
   };
 
@@ -72,7 +75,7 @@ export function HandoffModal({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <section className="modal-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+      <section id={`${titleId}-dialog`} tabIndex={-1} className="modal-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <header className="modal-header">
           <div>
             <h2 id={titleId}>{title}</h2>

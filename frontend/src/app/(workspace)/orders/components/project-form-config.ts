@@ -219,7 +219,7 @@ export const projectFormConfig: readonly ProjectFormSection[] = [
       {
         key: "drawingLink",
         source: "project",
-        label: "File Design",
+        label: "Drawing",
         type: "file",
         fullWidth: true,
       },

@@ -6,6 +6,7 @@ import { OffsetProjectDetails } from "../../../workspace/offset/shared/offset-pr
 import { OffsetVarnishDetails } from "../../../workspace/offset/varnish/offset-varnish-details";
 
 import { useEffect, useId, useState } from "react";
+import { useModalFocus } from "@/hooks/use-modal-focus";
 import { AddProjectModal } from "@/app/(workspace)/orders/components/add-project-modal";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -27,10 +28,11 @@ import type { SampleAttachmentInput } from "@/types/order";
 export type ProjectHistoryModalProps = {
   order: Order;
   closingStage?: WorkflowStage;
-  onReactivateFaReport?: (expectedUpdatedAt: string) => string;
+  covered?: boolean;
+  onReactivateFaReport?: (expectedUpdatedAt: string) => string | Promise<string>;
   onClose: () => void;
-  onAttachSampleFile?: (attachment: SampleAttachmentInput, expectedUpdatedAt: string) => string;
-  onEditProject?: (values: ProjectFormValues) => string;
+  onAttachSampleFile?: (attachment: SampleAttachmentInput, expectedUpdatedAt: string) => string | Promise<string>;
+  onEditProject?: (values: ProjectFormValues) => string | Promise<string>;
   onEditPreparation?: () => void;
   onToolingDraftSaved?: () => void;
   onPreparationUpdated?: () => void;
@@ -72,6 +74,11 @@ function historyActivity(record: ProcessHistoryRecord) {
     standalone_rubber_order: "Standalone rubber order created",
     material_request: "Material request / MI updated",
     sample_progress: "Sample progress updated",
+    fa_files_uploaded: "FA Report Files Uploaded",
+    fa_file_added: "FA Report File Added",
+    fa_file_replaced: "FA Report File Replaced",
+    fa_files_replaced: "FA Report Files Replaced",
+    fa_file_removed: "FA Report File Removed",
     offset_spk: "Offset SPK created",
     offset_prepress: "Offset Prepress details updated",
     offset_tooling: "Offset Tooling / Plate details updated",
@@ -98,13 +105,14 @@ function historyChange(record: ProcessHistoryRecord) {
 }
 
 /** Shared audit detail for records after they move beyond Incoming Design. */
-export function ProjectHistoryModal({ order, closingStage, onReactivateFaReport, onClose, onAttachSampleFile, onEditProject, onEditPreparation, onToolingDraftSaved, onPreparationUpdated, offsetPreparationDetails, requirementKind, materialRequest = false, sampleProgress = false, archiveDetails = false, offsetDetails = false, showOffsetPrepressPreparation = false }: ProjectHistoryModalProps) {
+export function ProjectHistoryModal({ order, closingStage, covered = false, onReactivateFaReport, onClose, onAttachSampleFile, onEditProject, onEditPreparation, onToolingDraftSaved, onPreparationUpdated, offsetPreparationDetails, requirementKind, materialRequest = false, sampleProgress = false, archiveDetails = false, offsetDetails = false, showOffsetPrepressPreparation = false }: ProjectHistoryModalProps) {
   const titleId = useId();
   const [isEditingProject, setIsEditingProject] = useState(false);
-  const qcDetails = order.stage === "quality-control" && !archiveDetails && !requirementKind && !materialRequest && !sampleProgress && !offsetDetails;
+  useModalFocus(`${titleId}-dialog`, !covered && !isEditingProject);
+  const qcDetails = (closingStage ?? order.stage) === "quality-control" && !archiveDetails && !requirementKind && !materialRequest && !sampleProgress && !offsetDetails;
   const faDetails = (closingStage ?? order.stage) === "fa-report" && !archiveDetails && !requirementKind && !materialRequest && !sampleProgress && !offsetDetails;
   const readyDetails = (closingStage ?? order.stage) === "submit-sample" && !archiveDetails && !requirementKind && !materialRequest && !sampleProgress && !offsetDetails;
-  const decisionDetails = order.stage === "sample-completed" && !archiveDetails && !requirementKind && !materialRequest && !sampleProgress && !offsetDetails;
+  const decisionDetails = (closingStage ?? order.stage) === "sample-completed" && !archiveDetails && !requirementKind && !materialRequest && !sampleProgress && !offsetDetails;
   const prepressDetails = Boolean(offsetDetails && (order.stage === "offset-prepress" || showOffsetPrepressPreparation));
   const offsetMaterialDetails = order.workflow.preparationType === "offset" &&
     (offsetPreparationDetails === "material" || (order.stage === "offset-material-request" && (offsetDetails || materialRequest)));
@@ -120,14 +128,14 @@ export function ProjectHistoryModal({ order, closingStage, onReactivateFaReport,
   const history = [...order.processHistory].reverse();
 
   useEffect(() => {
-    if (isEditingProject) return;
+    if (isEditingProject || covered) return;
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
 
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [isEditingProject, onClose]);
+  }, [isEditingProject, covered, onClose]);
 
   if (isEditingProject && onEditProject) {
     return <AddProjectModal order={order} onClose={() => setIsEditingProject(false)} onSubmit={onEditProject} />;
@@ -136,12 +144,16 @@ export function ProjectHistoryModal({ order, closingStage, onReactivateFaReport,
   return (
     <div
       className="modal-backdrop"
+      aria-hidden={covered}
+      inert={covered}
       role="presentation"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (!covered && event.target === event.currentTarget) onClose();
       }}
     >
       <section
+        id={`${titleId}-dialog`}
+        tabIndex={-1}
         className={`modal-dialog history-dialog${requirementKind || materialRequest || sampleProgress || archiveDetails || offsetDetails || standardOffsetDetails || faDetails || readyDetails || order.stage === "quality-control" || order.stage === "fa-report" || order.stage === "submit-sample" || order.stage === "sample-completed" ? " incoming-detail-dialog" : ""}${offsetDetails && !standardOffsetDetails ? " archive-detail-dialog" : ""}${offsetDetails && !standardOffsetDetails ? " offset-detail-dialog" : ""}`}
         role="dialog"
         aria-modal="true"

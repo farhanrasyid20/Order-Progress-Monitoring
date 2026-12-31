@@ -56,7 +56,7 @@ export function OffsetToolingModal({ order, onClose, tooling, mode = "edit", dra
     setValues((current) => ({ ...current, [key]: value }));
   };
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const validationError = validateOffsetToolingValues({ ...values, status }, savedDetails ? "draft" : "add", savedDetails);
     if (validationError || !status) { setSaveError(validationError || "Select a Tooling Status."); return; }
@@ -64,7 +64,7 @@ export function OffsetToolingModal({ order, onClose, tooling, mode = "edit", dra
     let error = "";
     if (mode === "draft" && onSaveDraft) onSaveDraft(input);
     else if (mode === "create") error = createOffsetTooling(order.id, input);
-    else if (saved) error = updateOffsetTooling(order.id, saved.id, input, snapshot);
+    else if (saved) error = await updateOffsetTooling(order.id, saved.id, input, snapshot);
     else error = "Tooling / Plate record could not be found.";
     if (error) setSaveError(error);
     else onClose();

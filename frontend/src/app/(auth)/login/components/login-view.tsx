@@ -45,16 +45,16 @@ export function LoginView() {
           <p>Sign in to monitor and manage customer orders.</p>
         </div>
 
-        <form onSubmit={(event) => {
+        <form onSubmit={async (event) => {
           event.preventDefault();
           try {
-            if (!login(email, password, remember)) {
+            if (!await login(email, password, remember)) {
               setError("Username atau password salah, atau akun tidak aktif.");
               return;
             }
             router.replace("/dashboard");
           } catch {
-            setError("Sesi tidak dapat disimpan. Izinkan penyimpanan browser lalu coba lagi.");
+            setError("Login gagal. Coba lagi.");
           }
         }}>
           <label className="form-field">

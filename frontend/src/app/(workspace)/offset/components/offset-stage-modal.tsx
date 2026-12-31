@@ -27,9 +27,9 @@ export function OffsetStageModal({ order, onClose, title, nextLabel }: OffsetSta
   const currentOrder = orders.find((item) => item.id === order.id);
   const canEdit = Boolean(currentOrder && canEditOffsetPrinting(currentOrder));
   const { requestConfirmation, confirmation } = useOffsetContinueConfirmation(() => {
-    const error = completeOffsetPrinting(order.id, notes, order.updatedAt, statuses);
-    if (error) { setSaveError(error); return; }
-    onClose();
+    const result = completeOffsetPrinting(order.id, notes, order.updatedAt, statuses);
+    const finish = (error: string) => { if (error) { setSaveError(error); return error; } onClose(); };
+    return result instanceof Promise ? result.then(finish) : finish(result);
   });
 
   useEffect(() => {
@@ -42,8 +42,9 @@ export function OffsetStageModal({ order, onClose, title, nextLabel }: OffsetSta
   }, [onClose]);
 
   const saveDraft = () => {
-    const error = saveOffsetPrinting(order.id, notes, order.updatedAt, statuses);
-    if (error) setSaveError(error); else onClose();
+    const result = saveOffsetPrinting(order.id, notes, order.updatedAt, statuses);
+    const finish = (error: string) => { if (error) setSaveError(error); else onClose(); };
+    if (result instanceof Promise) void result.then(finish); else finish(result);
   };
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {

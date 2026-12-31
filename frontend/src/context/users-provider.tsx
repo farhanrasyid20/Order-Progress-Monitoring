@@ -1,42 +1,59 @@
 "use client";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { useAuth } from "@/context/auth-provider";
+import { api, csrf } from "@/lib/api/client";
+import type { ManagedUser, UserDraft } from "@/app/(system)/users/components/user-table";
 
-import { createContext, useContext, useEffect, useState, type Dispatch, type SetStateAction, type ReactNode } from "react";
-import { demoUsers } from "@/data/users";
-import type { ManagedUser } from "@/app/(system)/users/components/user-table";
-import { userRoles } from "@/app/(system)/users/components/user-table";
-
-const initialUsers: ManagedUser[] = demoUsers;
-
-const UsersContext = createContext<{ users: ManagedUser[]; ready: boolean; setUsers: Dispatch<SetStateAction<ManagedUser[]>> } | null>(null);
+type Context = {
+  users: ManagedUser[];
+  ready: boolean;
+  error: string | null;
+  saveUser: (draft: UserDraft, id?: string) => Promise<void>;
+  deactivateUser: (id: string) => Promise<void>;
+  resetPassword: (id: string, newPassword: string, confirmNewPassword: string) => Promise<void>;
+};
+const UsersContext = createContext<Context | null>(null);
 
 export function UsersProvider({ children }: { children: ReactNode }) {
-  const [users, setUsers] = useState<ManagedUser[]>(initialUsers);
+  const { user, ready: authReady, clearUser } = useAuth();
+  const [users, setUsers] = useState<ManagedUser[]>([]);
   const [ready, setReady] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    // Restore after hydration, before allowing authentication against stored users.
-    /* eslint-disable react-hooks/set-state-in-effect */
-    try {
-      const saved: unknown = JSON.parse(window.localStorage.getItem("cots-users-v1") ?? "null");
-      if (Array.isArray(saved) && saved.every(user => user &&
-        typeof user.id === "string" && typeof user.name === "string" &&
-        typeof user.email === "string" && typeof user.lastActive === "string" &&
-        userRoles.includes(user.role) && ["Active", "Inactive"].includes(user.status))) {
-        setUsers(saved);
-      }
-    } catch {
-      // Fall back to the demo accounts if stored user data cannot be read.
+    let active = true;
+    if (!authReady) return;
+    if (user?.role !== "Superadmin") {
+      queueMicrotask(() => { if (active) { setUsers([]); setReady(true); } });
+      return () => { active = false; };
     }
-    setReady(true);
-    /* eslint-enable react-hooks/set-state-in-effect */
-  }, []);
-  useEffect(() => {
-    if (!ready) return;
-    try { window.localStorage.setItem("cots-users-v1", JSON.stringify(users)); }
-    catch { /* Keep user changes available for this session when storage is unavailable. */ }
-  }, [users, ready]);
-  return <UsersContext.Provider value={{ users, ready, setUsers }}>{children}</UsersContext.Provider>;
+    api<{ data: { users: ManagedUser[] } }>("/users")
+      .then((response) => { if (active) { setUsers(response.data.users); setError(null); } })
+      .catch(() => { if (active) { setUsers([]); setError("Users could not be loaded from the server."); } })
+      .finally(() => { if (active) setReady(true); });
+    return () => { active = false; };
+  }, [user?.id, user?.role, authReady]);
+  const saveUser = async (draft: UserDraft, id?: string) => {
+    await csrf();
+    const response = await api<{ data: { user: ManagedUser } }>(id ? `/users/${encodeURIComponent(id)}` : "/users", {
+      method: id ? "PUT" : "POST", body: JSON.stringify(draft),
+    });
+    setUsers((current) => id ? current.map((item) => item.id === id ? response.data.user : item) : [response.data.user, ...current]);
+  };
+  const deactivateUser = async (id: string) => {
+    await csrf();
+    const response = await api<{ data: { user: ManagedUser } }>(`/users/${encodeURIComponent(id)}`, { method: "DELETE" });
+    setUsers((current) => current.map((item) => item.id === id ? response.data.user : item));
+  };
+  const resetPassword = async (id: string, newPassword: string, confirmNewPassword: string) => {
+    await csrf();
+    const response = await api<{ data: { user: ManagedUser } }>(`/users/${encodeURIComponent(id)}/reset-password`, {
+      method: "POST", body: JSON.stringify({ newPassword, confirmNewPassword }),
+    });
+    setUsers((current) => current.map((item) => item.id === id ? response.data.user : item));
+    if (id === user?.id) clearUser();
+  };
+  return <UsersContext.Provider value={{ users, ready, error, saveUser, deactivateUser, resetPassword }}>{children}</UsersContext.Provider>;
 }
-
 export function useUsers() {
   const context = useContext(UsersContext);
   if (!context) throw new Error("useUsers must be used within UsersProvider");

@@ -47,9 +47,9 @@ export function OffsetDesignModal({ order, onClose }: OffsetDesignModalProps) {
     }
   };
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    saveOffsetSpk(
+    const error = await saveOffsetSpk(
       order.id,
       {
         customer: order.customer,
@@ -70,6 +70,7 @@ export function OffsetDesignModal({ order, onClose }: OffsetDesignModalProps) {
       },
       true,
     );
+    if (error) { window.alert(error); return; }
     onClose();
   };
 

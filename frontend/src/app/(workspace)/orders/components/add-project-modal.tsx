@@ -28,7 +28,7 @@ import {
 type AddProjectModalProps = {
   order?: Order;
   onClose: () => void;
-  onSubmit: (values: ProjectFormValues) => string | void;
+  onSubmit: (values: ProjectFormValues, draftAction?: "save" | "activate") => string | void | Promise<string | void>;
 };
 
 type ProjectFormErrors = Partial<Record<ProjectFormFieldKey, string>>;
@@ -94,6 +94,7 @@ export function AddProjectModal({ order, onClose, onSubmit }: AddProjectModalPro
   const titleId = useId();
   const { nextProjectCode, orders } = useWorkflowOrders();
   const currentOrder = order && (orders.find((item) => item.id === order.id) ?? order);
+  const importedDraft = currentOrder?.workflow.currentStatus === "draft";
   const varnishLocked = Boolean(currentOrder && isOffsetVarnishQueueOrder(currentOrder) && !canEditOffsetVarnish(currentOrder));
   const lockedMasterFields = currentOrder ? lockedOffsetReadinessMasterFields(currentOrder) : [];
   const offsetTypeLocked = currentOrder?.workflow.preparationType === "offset" &&
@@ -105,7 +106,7 @@ export function AddProjectModal({ order, onClose, onSubmit }: AddProjectModalPro
     mainData: { ...order.mainData },
     entryType: order.lineage.entryType,
     previousProjectCode: order.lineage.sourceProjectNo ?? "",
-    preparationType: order.workflow.preparationType,
+    preparationType: order.workflow.preparationType ?? "",
     convertingRoute: order.workflow.convertingRoute ?? "",
     pic: order.pic === "-" ? "" : order.pic,
     projectDate: inputDate(order.projectDate),
@@ -197,7 +198,10 @@ export function AddProjectModal({ order, onClose, onSubmit }: AddProjectModalPro
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const validationErrors = validateDraft(draft, boardTypes);
+    const draftAction = importedDraft && (event.nativeEvent as SubmitEvent).submitter?.getAttribute("data-draft-action") === "save" ? "save" : importedDraft ? "activate" : undefined;
+    const validationErrors = draftAction === "save"
+      ? Object.fromEntries((["mcNo", "custName", "component"] as const).filter((key) => !draft.mainData[key]?.trim()).map((key) => [key, `${key} is required.`]))
+      : validateDraft(draft, boardTypes);
 
     if (Object.keys(validationErrors).length) {
       setErrors(validationErrors);
@@ -206,7 +210,7 @@ export function AddProjectModal({ order, onClose, onSubmit }: AddProjectModalPro
 
     setSaveError("");
     setIsSaving(true);
-    window.setTimeout(() => {
+    window.setTimeout(async () => {
       const sharedValues = {
         ...draft,
         designFile: designFile ?? undefined,
@@ -215,7 +219,7 @@ export function AddProjectModal({ order, onClose, onSubmit }: AddProjectModalPro
           draft.preparationType === "converting" ? draft.convertingRoute : "",
       };
 
-      const error = onSubmit(
+      const values: ProjectFormValues = (
         draft.entryType === "version_up"
           ? {
               ...sharedValues,
@@ -226,8 +230,9 @@ export function AddProjectModal({ order, onClose, onSubmit }: AddProjectModalPro
               ...sharedValues,
               entryType: "new",
               previousProjectCode: "",
-            },
+            }
       );
+      const error = await onSubmit(values, draftAction);
       if (error) {
         setSaveError(error);
         setIsSaving(false);
@@ -306,7 +311,7 @@ export function AddProjectModal({ order, onClose, onSubmit }: AddProjectModalPro
               title={designFile?.name}
               aria-hidden="true"
             >
-              {designFile?.name ?? order?.workflow.drawingFileName ?? (order?.workflow.drawingLink ? "Current design file (select to replace)" : "No file selected")}
+              {designFile?.name ?? order?.workflow.drawingFileName ?? (order?.workflow.drawingLink ? "Current Drawing (select to replace)" : "No file selected")}
             </span>
           </span>
         ) : field.type === "select" ? (
@@ -393,9 +398,12 @@ export function AddProjectModal({ order, onClose, onSubmit }: AddProjectModalPro
               <Button type="button" variant="secondary" onClick={onClose} disabled={isSaving}>
                 Cancel
               </Button>
-              <Button type="submit" icon="save" disabled={isSaving}>
+              {importedDraft ? <>
+                <button type="submit" data-draft-action="save" className="button button-secondary" disabled={isSaving}>Save Draft</button>
+                <button type="submit" data-draft-action="activate" className="button button-primary" disabled={isSaving}>Save &amp; Continue</button>
+              </> : <Button type="submit" icon="save" disabled={isSaving}>
                 {isSaving ? "Saving..." : order ? "Save Changes" : "Save Project"}
-              </Button>
+              </Button>}
             </footer>
           </form>
         </div>

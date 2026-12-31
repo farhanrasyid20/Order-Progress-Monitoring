@@ -47,7 +47,7 @@ export function RequirementDetails({ order, kind, showProject = true, showPrevio
         ["Preparation", preparationLabel],
         ["Forwarded to Material Request / MI", (kind === "tooling" ? order.workflow.toolingForwarded : order.workflow.rubberForwarded) ? "Yes" : "No"],
       ]} />
-      {order.workflow.drawingLink ? <a className="drawing-link" href={order.workflow.drawingLink} target="_blank" rel="noopener noreferrer">Open Drawing</a> : null}
+      {order.workflow.drawingLink ? <a className="drawing-link" href={order.workflow.drawingAssetId ? `${order.workflow.drawingLink}?preview=1` : order.workflow.drawingLink} target="_blank" rel="noopener noreferrer">Open Drawing</a> : null}
     </section> : null}
     <section className="requirement-detail-section" aria-label={`${label} input details`}>
       <h3>{label} Details — Latest Input</h3>

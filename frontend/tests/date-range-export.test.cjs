@@ -159,6 +159,17 @@ test("date-range filtering is inclusive, supports one date, and validates ranges
   assert.equal(exporter.normalizeExportDate("2026-02-30"), null);
 });
 
+test("filtered export keeps every permitted row across table pages", () => {
+  const projects = Array.from({ length: 75 }, (_, index) => makeOrder({
+    id: `project-${index}`, no: `PSR#${index}`, customer: index < 60 ? "Permitted" : "Other",
+  }));
+  const filtered = projects.filter((order) => order.customer === "Permitted");
+  const report = exporter.buildIncomingDesignExportReport(filtered);
+  assert.equal(report.rows.length, 60);
+  assert.equal(exporter.filterRowsByDateRange(report.rows, "2026-09-14", "2026-09-14").rows.length, 60);
+  assert.equal(exporter.filterRowsByDateRange(report.rows, "2026-09-15", "2026-09-15").rows.length, 0);
+});
+
 test("all five reports use their required creation dates and preserve all lifecycle records", () => {
   const active = makeOrder({ id: "active" });
   const completed = makeOrder({

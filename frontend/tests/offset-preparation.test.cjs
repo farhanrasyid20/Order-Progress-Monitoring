@@ -112,8 +112,14 @@ test("closing queues edit from details only for an authorized active project", (
     orders = [order];
     find(render(), "ProjectHistoryModal").onEditPreparation();
     const edited = render();
-    assert.equal(find(edited, "ProjectHistoryModal"), undefined, stage);
+    assert.equal(find(edited, "ProjectHistoryModal").covered, true, stage);
     assert.equal(editCalls.at(-1).order, order, stage);
+    const saved = { ...order, stage: "completed", processHistory: [{ process: "sample_decision", date: "2026-07-02T00:00:00.000Z" }] };
+    orders = [saved];
+    editCalls.at(-1).onClose();
+    const detailAfterSave = find(render(), "ProjectHistoryModal");
+    assert.equal(detailAfterSave.covered, false, stage);
+    assert.equal(detailAfterSave.order, saved, stage);
   }
 
   states.length = 0;
@@ -496,7 +502,7 @@ test("Incoming Offset Details show the actual stage, fixed Next Preparation, and
   const { OrderHistoryModal } = loadTypeScriptWithMocks(path.resolve(__dirname, "../src/app/(workspace)/orders/components/order-history-modal.tsx"), mocks);
   const summary = (order) => renderToStaticMarkup(React.createElement(OrderHistoryModal, { order, onClose() {} }));
   const blank = summary(initial);
-  assert.match(blank, /<span>Next Preparation<\/span><input[^>]+readonly=""[^>]+value="Prepress"/i);
+  assert.doesNotMatch(blank, /<span>Next Preparation<\/span>/i);
   assert.match(blank, /<span>Remarks<\/span><input[^>]+readonly=""[^>]+value="-"/i);
   assert.match(blank, /Drawing Status/);
   assert.match(blank, /Add Issue/);

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useState, type FormEvent } from "react";
+import { useModalFocus } from "@/hooks/use-modal-focus";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { useWorkflowOrders } from "../../../context/workflow-provider";
@@ -8,6 +9,7 @@ import type { Order } from "@/types/order";
 
 export function SubmitSampleModal({ order, onClose }: { order: Order; onClose: () => void }) {
   const titleId = useId();
+  useModalFocus(`${titleId}-dialog`);
   const { submitSample } = useWorkflowOrders();
   const [date, setDate] = useState("");
   const [confirmed, setConfirmed] = useState(false);
@@ -34,7 +36,7 @@ export function SubmitSampleModal({ order, onClose }: { order: Order; onClose: (
     finally { setSaving(false); }
   }
   return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}>
-    <section className="modal-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+    <section id={`${titleId}-dialog`} tabIndex={-1} className="modal-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}>
       <header className="modal-header"><div><h2 id={titleId}>Submit Sample</h2><p>{order.no} / {order.product}</p></div><button className="modal-close" type="button" aria-label="Close Submit Sample" disabled={saving} onClick={onClose}><Icon name="close" size={18} /></button></header>
       <form className="modal-form" onSubmit={handleSubmit}>
         <label className="modal-field"><span>Submission Date</span><input type="date" value={date} onChange={(event) => setDate(event.target.value)} required autoFocus /></label>

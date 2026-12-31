@@ -6,14 +6,28 @@ import { FilePicker } from "@/components/ui/file-picker";
 import { formatRecordedAt } from "@/lib/utils/detail-date";
 import { readSampleAttachment } from "@/lib/storage/sample-attachment";
 import type { Order, SampleAttachment, SampleAttachmentInput } from "@/types/order";
+import { openAttachmentBlob, openPrivateAttachment } from "@/lib/api/attachment-preview";
+import { AttachmentRow } from "@/components/ui/attachment-group";
 
 export function SampleAttachmentLink({ attachment }: { attachment: SampleAttachment }) {
-  return <a className="drawing-link" href={`data:application/octet-stream;base64,${attachment.base64}`} download={attachment.name}>{attachment.name}</a>;
+  const backend = Boolean(attachment.projectId && attachment.sampleFileId);
+  const open = async (preview: boolean) => {
+    try {
+      if (backend) await openPrivateAttachment(`/projects/${encodeURIComponent(attachment.projectId!)}/sample-files/${attachment.sampleFileId}`, attachment.name, preview);
+      else if (attachment.base64) {
+        const bytes = Uint8Array.from(atob(attachment.base64), (character) => character.charCodeAt(0));
+        await openAttachmentBlob(new Blob([bytes], { type: attachment.mimeType }), attachment.name, preview);
+      } else throw new Error("No sample binary available.");
+    } catch { window.alert("The saved sample file could not be opened."); }
+  };
+  return <AttachmentRow item={{ id: String(attachment.sampleFileId ?? attachment.name), name: attachment.name,
+    size: attachment.size, mimeType: attachment.mimeType, status: "Saved" }}
+    onPreview={() => void open(true)} onDownload={() => void open(false)} />;
 }
 
 export function SampleAttachmentDetails({ order, onAttach }: {
   order: Order;
-  onAttach?: (attachment: SampleAttachmentInput, expectedUpdatedAt: string) => string;
+  onAttach?: (attachment: SampleAttachmentInput, expectedUpdatedAt: string) => string | Promise<string>;
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState("");
@@ -25,7 +39,7 @@ export function SampleAttachmentDetails({ order, onAttach }: {
     setSaving(true);
     try {
       const input = await readSampleAttachment(file);
-      const result = onAttach(input, order.updatedAt);
+      const result = await onAttach(input, order.updatedAt);
       if (result) setError(result); else { setFile(null); setError(""); }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The selected file could not be read.");

@@ -37,7 +37,7 @@ type RequirementEditor = {
 export type IncomingPreparationDetailsProps = {
   order: Order;
   onCancel: (order: Order) => void;
-  onUpdatePreparation: (orderNo: string, values: PreparationWorkflowUpdate) => string | void;
+  onUpdatePreparation: (orderNo: string, values: PreparationWorkflowUpdate) => string | void | Promise<string | void>;
 };
 
 const routeOptions: readonly { value: PreparationRoute; label: string }[] = [
@@ -69,13 +69,16 @@ function selectedOrdersFromWorkflow(order: Order): PreparationOrderKind[] {
 }
 
 function draftFromOrder(order: Order): PreparationDraft {
-  const preparationOrders = selectedOrdersFromWorkflow(order);
+  const route = order.workflow.preparationType === "offset" ? "offset" : order.workflow.convertingRoute ?? "by_design";
+  const preparationOrders = route === "by_production" && order.stage === "order"
+    ? (["tooling", "rubber"] as PreparationOrderKind[])
+    : selectedOrdersFromWorkflow(order);
   return {
-    route: order.workflow.preparationType === "offset" ? "offset" : order.workflow.convertingRoute ?? "by_design",
+    route,
     offsetNextPreparation: order.workflow.preparationType === "offset" ? "prepress" : undefined,
     productionOrder: preparationOrders[0] ?? null,
     preparationOrders,
-    materialRequested: order.workflow.materialRequested,
+    materialRequested: route === "by_production" ? true : order.workflow.materialRequested,
     remark: "",
     toolingRequirement: valuesFromRecord(order.toolingOrders.at(-1)),
     rubberRequirement: valuesFromRecord(order.rubberOrders.at(-1)),
@@ -138,6 +141,7 @@ export function IncomingPreparationDetails({ order, onCancel, onUpdatePreparatio
   const requirementFor = (kind: PreparationOrderKind) => kind === "tooling" ? draft.toolingRequirement : draft.rubberRequirement;
   const savedDraft = draftFromOrder(order);
   const hasChanges = draft.route !== savedDraft.route ||
+    (isPreparationOrder(order) && draft.route === "by_production" && !order.workflow.materialRequested) ||
     draft.offsetNextPreparation !== savedDraft.offsetNextPreparation ||
     draft.materialRequested !== savedDraft.materialRequested ||
     draft.remark !== savedDraft.remark ||
@@ -148,23 +152,23 @@ export function IncomingPreparationDetails({ order, onCancel, onUpdatePreparatio
   const isCancelled = order.workflow.currentStatus === "cancelled";
   const isPreparation = isPreparationOrder(order);
   const isOffset = draft.route === "offset";
-  const preparationOrderLocked = !draft.materialRequested;
+  const preparationOrderLocked = !draft.materialRequested && draft.route !== "by_production";
   const selectedKinds = draft.preparationOrders.filter((kind): kind is PreparationOrderKind => Boolean(kind));
   const hasIncompleteRow = draft.preparationOrders.some((kind) => !kind);
   const missingRequirementDetails = selectedKinds.filter((kind) => {
     const requirement = requirementFor(kind);
     return requirement?.status !== "ready" && (!requirement?.orderDate || !requirement.expectedDate);
   });
-  const canAddPreparationOrder = draft.route === "by_production" && draft.preparationOrders.length < preparationOrderOptions.length && !hasIncompleteRow;
+  const canAddPreparationOrder = false;
   const isActiveOffset = isOffset && isActiveProject(order) && order.workflow.currentStatus !== "completed";
   const canCancel = canCancelProject(order);
   const canUpdatePreparation = !isCancelled && isPreparation &&
-    (isOffset ? isActiveOffset : !hasIncompleteRow && !missingRequirementDetails.length && hasChanges);
+    (isOffset ? isActiveOffset : !hasIncompleteRow && hasChanges);
   const updateTitle = isCancelled ? "This project has already been cancelled"
     : !isPreparation ? "Only new incoming projects can update their preparation plan"
     : isOffset ? (isActiveOffset ? "Send this project to Prepress" : "This project has already been completed")
     : hasIncompleteRow ? "Complete any empty preparation-order row first"
-    : missingRequirementDetails.length ? `Complete Order Date and Expected Arrival Date for ${missingRequirementDetails.map(kindLabel).join(" and ")}`
+    : missingRequirementDetails.length && draft.route !== "by_production" ? `Complete Order Date and Expected Arrival Date for ${missingRequirementDetails.map(kindLabel).join(" and ")}`
     : !hasChanges ? "Make changes before updating"
     : "Save the preparation plan and move the project to Progress Drawing";
   const networkPath = drawingNetworkPath(order);
@@ -182,10 +186,10 @@ export function IncomingPreparationDetails({ order, onCancel, onUpdatePreparatio
     });
   };
 
-  const persistDraft = () => {
+  const persistDraft = async () => {
     if (!canUpdatePreparation) return;
     const preparationOrders = draft.preparationOrders.filter((kind): kind is PreparationOrderKind => Boolean(kind));
-    const error = onUpdatePreparation(order.id, { ...draft, preparationOrders, productionOrder: preparationOrders[0] ?? null });
+    const error = await onUpdatePreparation(order.id, { ...draft, preparationOrders, productionOrder: preparationOrders[0] ?? null });
     setSaveError(error || "");
     if (error) return;
     setDrafts((current) => {
@@ -229,19 +233,19 @@ export function IncomingPreparationDetails({ order, onCancel, onUpdatePreparatio
         </select>
       </div>
 
-      <label className="modal-field material-request-field">
+      {!isOffset ? <label className="modal-field material-request-field">
         <span>Next Preparation</span>
-        {isOffset ? <input className="preparation-select" value="Prepress" readOnly /> : <select
+        <select
           className="preparation-select"
           value={draft.materialRequested ? "requested" : ""}
           aria-label={`Select material request for ${order.no}`}
-          disabled={isCancelled || !isPreparation}
+          disabled={isCancelled || !isPreparation || draft.route === "by_production"}
           onChange={(event) => updateDraft(order, { materialRequested: event.target.value === "requested" })}
         >
           <option value="">Select next step...</option>
           <option value="requested">Request Material / Create MI</option>
-        </select>}
-      </label>
+        </select>
+      </label> : null}
 
       {draft.route === "by_production" ? <div className="modal-field modal-field-full">
         <span>Preparation Order</span>
@@ -253,20 +257,19 @@ export function IncomingPreparationDetails({ order, onCancel, onUpdatePreparatio
                 className="preparation-select"
                 value={kind ?? ""}
                 aria-label={`Preparation order ${index + 1} for ${order.no}`}
-                disabled={isCancelled || !isPreparation || preparationOrderLocked || detailSaved}
+                disabled={draft.route === "by_production" || isCancelled || !isPreparation || preparationOrderLocked || detailSaved}
                 onChange={(event) => updatePreparationRow(index, (event.target.value as PreparationOrderKind) || null)}
               >
                 <option value="">Select preparation order...</option>
                 {preparationOrderOptions.map((option) => <option key={option.value} value={option.value} disabled={selectedKinds.includes(option.value) && option.value !== kind}>{option.label}</option>)}
               </select>
               {kind ? <button type="button" className="table-action" disabled={isCancelled || (isPreparation && preparationOrderLocked)} aria-label={`Edit ${kindLabel(kind)} for ${order.no}`} title={detailSaved ? `Edit ${kindLabel(kind)} detail` : `Add ${kindLabel(kind)} detail`} onClick={() => openRequirement(kind)}><Icon name="pen" size={15} /></button> : null}
-              {!detailSaved ? <button type="button" className="table-action preparation-row-remove" disabled={isCancelled || !isPreparation} aria-label={`Remove preparation order ${index + 1}`} title="Remove preparation order" onClick={() => updateDraft(order, { preparationOrders: draft.preparationOrders.filter((_, rowIndex) => rowIndex !== index) })}><Icon name="close" size={14} /></button> : null}
+              {!detailSaved && draft.route !== "by_production" ? <button type="button" className="table-action preparation-row-remove" disabled={isCancelled || !isPreparation} aria-label={`Remove preparation order ${index + 1}`} title="Remove preparation order" onClick={() => updateDraft(order, { preparationOrders: draft.preparationOrders.filter((_, rowIndex) => rowIndex !== index) })}><Icon name="close" size={14} /></button> : null}
             </div>;
           })}
           {canAddPreparationOrder ? <button type="button" className="preparation-add-button" disabled={isCancelled || !isPreparation || preparationOrderLocked} title={preparationOrderLocked ? "Select Next Preparation first" : undefined} onClick={() => updateDraft(order, { preparationOrders: [...draft.preparationOrders, null] })}><Icon name="plus" size={14} /> Add Preparation Order</button> : null}
           {preparationOrderLocked && isPreparation ? <span className="preparation-empty">Select Next Preparation before choosing or adding a preparation order.</span> : null}
-          {!draft.preparationOrders.length ? <span className="preparation-empty">Tooling and Rubber are optional for Converting: Production.</span> : null}
-          {missingRequirementDetails.length ? <span className="preparation-empty">Complete Order Date and Expected Arrival Date for {missingRequirementDetails.map(kindLabel).join(" and ")} before updating.</span> : null}
+          {missingRequirementDetails.length && draft.route !== "by_production" ? <span className="preparation-empty">Complete Order Date and Expected Arrival Date for {missingRequirementDetails.map(kindLabel).join(" and ")} before updating.</span> : null}
         </div>
       </div> : null}
 

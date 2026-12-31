@@ -20,6 +20,7 @@ export type ManagedUser = {
   role: UserRole;
   status: UserStatus;
   lastActive: string;
+  mustChangePassword?: boolean;
 };
 
 export type UserDraft = Pick<
@@ -31,6 +32,7 @@ export type UserTableProps = {
   users: ManagedUser[];
   onEdit: (user: ManagedUser) => void;
   onDelete: (user: ManagedUser) => void;
+  onResetPassword?: (user: ManagedUser) => void;
 };
 
 function initials(name: string) {
@@ -43,7 +45,7 @@ function initials(name: string) {
 }
 
 /** Feature-owned user table with a row action for editing a user. */
-export function UserTable({ users, onEdit, onDelete }: UserTableProps) {
+export function UserTable({ users, onEdit, onDelete, onResetPassword }: UserTableProps) {
   return (
     <div className="table-wrap">
       <table className="users-table">
@@ -88,6 +90,9 @@ export function UserTable({ users, onEdit, onDelete }: UserTableProps) {
               <td>{user.lastActive}</td>
               <td className="users-action-cell">
                 <div className="table-actions">
+                  {onResetPassword ? <button type="button" className="table-action"
+                    aria-label={`Reset password for ${user.name}`} title={`Reset password for ${user.name}`}
+                    onClick={() => onResetPassword(user)}><Icon name="shield" size={15} /></button> : null}
                   <button
                     type="button"
                     className="table-action user-edit-action"

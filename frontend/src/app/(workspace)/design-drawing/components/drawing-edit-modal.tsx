@@ -4,6 +4,8 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 import { useWorkflowOrders } from "@/context/workflow-provider";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
+import { FilePicker } from "@/components/ui/file-picker";
+import { DrawingAttachments } from "@/components/shared/workflow/details/drawing-attachments";
 import { isNetworkPath } from "@/lib/workflow/workspace/incoming-design/drawing-link";
 import type { Order } from "@/types/order";
 
@@ -18,12 +20,14 @@ export type DrawingEditModalProps = {
  */
 export function DrawingEditModal({ order, onClose }: DrawingEditModalProps) {
   const titleId = useId();
-  const { submitDrawing } = useWorkflowOrders();
+  const { submitDrawing, backendProjectIds, replaceDrawing, currentUserRole } = useWorkflowOrders();
+  const backend = backendProjectIds?.includes(order.id) ?? false;
   const [pic, setPic] = useState(order.pic);
   const [deadline, setDeadline] = useState(order.deadline);
-  const [drawingLink, setDrawingLink] = useState(order.workflow.drawingLink?.startsWith("file:") ? "" : order.workflow.drawingLink ?? "");
+  const [drawingLink, setDrawingLink] = useState(order.workflow.drawingAssetId || order.workflow.drawingLink?.startsWith("file:") ? "" : order.workflow.drawingLink ?? "");
   const [drawingNetworkPath, setDrawingNetworkPath] = useState(order.workflow.drawingNetworkPath ?? "");
   const [selectedFileName, setSelectedFileName] = useState(order.workflow.drawingFileName ?? "");
+  const [file, setFile] = useState<File | null>(null);
   const [notes, setNotes] = useState("");
   const [sourceError, setSourceError] = useState("");
 
@@ -36,28 +40,31 @@ export function DrawingEditModal({ order, onClose }: DrawingEditModalProps) {
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [onClose]);
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const source = drawingNetworkPath.trim() || drawingLink.trim();
+    const source = drawingNetworkPath.trim() || drawingLink.trim() ||
+      (backend && order.workflow.drawingAssetId ? order.workflow.drawingLink ?? "" : "");
 
-    if (!source) {
+    if (!source && !(backend && file)) {
       setSourceError("Enter a file-server path or an internal web link for the drawing.");
       return;
     }
 
-    if (!isNetworkPath(source) && !/^https?:\/\//i.test(source) && !/^file:\/\//i.test(source)) {
+    if (source && !isNetworkPath(source) && !/^https?:\/\//i.test(source) && !/^file:\/\//i.test(source)) {
       setSourceError("Use a server path such as \\\\iib\\data\\... or an http(s) link.");
       return;
     }
 
-    submitDrawing(order.id, {
+    const result = await submitDrawing(order.id, {
       pic,
       deadline,
       drawingLink: source,
       drawingNetworkPath: isNetworkPath(source) ? source : undefined,
-      drawingFileName: selectedFileName || undefined,
+      drawingFileName: file?.name || selectedFileName || undefined,
       notes,
+      ...(backend && file ? { designFile: file } : {}),
     });
+    if (result) { setSourceError(result); return; }
     onClose();
   };
 
@@ -132,18 +139,13 @@ export function DrawingEditModal({ order, onClose }: DrawingEditModalProps) {
                 title="Use an http:// or https:// drawing link"
               />
             </label>
-            <label className="modal-field modal-field-full">
-              <span>Select drawing file</span>
-              <span className="project-file-picker">
-                <input
-                  type="file"
-                  onChange={(event) => setSelectedFileName(event.target.files?.[0]?.name ?? "")}
-                />
-                <span className="project-file-button" aria-hidden="true"><Icon name="file" size={15} /> Select file</span>
-                <span className={`project-file-name${selectedFileName ? " is-selected" : ""}`} aria-hidden="true">{selectedFileName || "No file selected"}</span>
-              </span>
-              <small className="drawing-source-help">Selecting a file confirms its name; paste its server path above until the company file-server browser is connected.</small>
-            </label>
+            <div className="modal-field modal-field-full">
+              <FilePicker label="Drawing file" hint={backend ? "One active file; replacing it preserves earlier versions." : "Selecting a file confirms its name; paste its server path above."}
+                file={file} onChange={(selected) => { setFile(selected); setSelectedFileName(selected?.name ?? ""); setSourceError(""); }} />
+              {backend ? <DrawingAttachments order={order}
+                onReplace={(currentUserRole === "design" || currentUserRole === "superadmin") && replaceDrawing
+                  ? (replacement) => replaceDrawing(order.id, replacement) : undefined} /> : null}
+            </div>
             <label className="modal-field modal-field-full">
               <span>Catatan</span>
               <textarea

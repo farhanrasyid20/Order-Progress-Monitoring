@@ -1,53 +1,52 @@
 "use client";
-
-import { createContext, useContext, useSyncExternalStore, type ReactNode } from "react";
-import { useUsers } from "@/context/users-provider";
-import { authenticateUser } from "@/lib/auth/auth";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { api, csrf } from "@/lib/api/client";
 import type { ManagedUser } from "@/app/(system)/users/components/user-table";
 
-const sessionKey = "cots:demo-session";
-const sessionEvent = "cots:session-change";
-function subscribe(callback: () => void) {
-  window.addEventListener("storage", callback);
-  window.addEventListener(sessionEvent, callback);
-  return () => {
-    window.removeEventListener("storage", callback);
-    window.removeEventListener(sessionEvent, callback);
-  };
-}
-function readSession() {
-  try { return window.localStorage.getItem(sessionKey) ?? window.sessionStorage.getItem(sessionKey) ?? ""; }
-  catch { return ""; }
-}
 const AuthContext = createContext<{
   user: ManagedUser | null;
   ready: boolean;
-  login: (identity: string, password: string, remember: boolean) => boolean;
-  logout: () => void;
+  login: (identity: string, password: string, remember: boolean) => Promise<boolean>;
+  logout: () => Promise<void>;
+  changePassword: (currentPassword: string, newPassword: string, confirmNewPassword: string) => Promise<void>;
+  clearUser: () => void;
 } | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const { users, ready: usersReady } = useUsers();
-  const session = useSyncExternalStore(subscribe, readSession, () => null);
-  const user = users.find(user => user.id === session && user.status === "Active") ?? null;
-  const logout = () => {
-    window.localStorage.removeItem(sessionKey);
-    window.sessionStorage.removeItem(sessionKey);
-    window.dispatchEvent(new Event(sessionEvent));
+  const [user, setUser] = useState<ManagedUser | null>(null);
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let active = true;
+    api<{ data: { user: ManagedUser } }>("/auth/me")
+      .then((response) => { if (active) setUser(response.data.user); })
+      .catch(() => { if (active) setUser(null); })
+      .finally(() => { if (active) setReady(true); });
+    return () => { active = false; };
+  }, []);
+  const login = async (identity: string, password: string, remember: boolean) => {
+    try {
+      await csrf();
+      const response = await api<{ data: { user: ManagedUser } }>("/auth/login", {
+        method: "POST", body: JSON.stringify({ identity, password, remember }),
+      });
+      setUser(response.data.user);
+      return true;
+    } catch { return false; }
   };
-  const login = (identity: string, password: string, remember: boolean) => {
-    if (!usersReady) return false;
-    const account = authenticateUser(users, identity, password);
-    if (!account) return false;
-    window.localStorage.removeItem(sessionKey);
-    window.sessionStorage.removeItem(sessionKey);
-    (remember ? window.localStorage : window.sessionStorage).setItem(sessionKey, account.id);
-    window.dispatchEvent(new Event(sessionEvent));
-    return true;
+  const logout = async () => {
+    await csrf();
+    await api("/auth/logout", { method: "POST" });
+    setUser(null);
   };
-  return <AuthContext.Provider value={{ user, ready: session !== null && usersReady, login, logout }}>{children}</AuthContext.Provider>;
+  const changePassword = async (currentPassword: string, newPassword: string, confirmNewPassword: string) => {
+    await csrf();
+    const response = await api<{ data: { user: ManagedUser } }>("/auth/change-password", {
+      method: "POST", body: JSON.stringify({ currentPassword, newPassword, confirmNewPassword }),
+    });
+    setUser(response.data.user);
+  };
+  return <AuthContext.Provider value={{ user, ready, login, logout, changePassword, clearUser: () => setUser(null) }}>{children}</AuthContext.Provider>;
 }
-
 export function useAuth() {
   const context = useContext(AuthContext);
   if (!context) throw new Error("useAuth must be used within AuthProvider");

@@ -16,8 +16,8 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="id">
       <body>
-        <UsersProvider>
-          <AuthProvider>
+        <AuthProvider>
+          <UsersProvider>
             <BoardTypesProvider>
               <AuthenticatedWorkflowProvider>
                 <IssuesProvider>
@@ -25,8 +25,8 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
                 </IssuesProvider>
               </AuthenticatedWorkflowProvider>
             </BoardTypesProvider>
-          </AuthProvider>
-        </UsersProvider>
+          </UsersProvider>
+        </AuthProvider>
       </body>
     </html>
   );

@@ -6,7 +6,7 @@ import type { OffsetPreparationSaveAction } from "@/types/order";
 
 function OffsetContinueConfirmation({ onCancel, onConfirm, message, title, closeBeforeConfirm, dismissOnBackdrop = false, confirmLabel = "Confirm" }: {
   onCancel: () => void;
-  onConfirm?: () => string | void;
+  onConfirm?: () => string | void | Promise<string | void>;
   message?: string;
   title?: string;
   closeBeforeConfirm?: boolean;
@@ -37,9 +37,10 @@ function OffsetContinueConfirmation({ onCancel, onConfirm, message, title, close
       onConfirm();
       return;
     }
-    const saveError = onConfirm();
-    if (saveError) setError(saveError);
-    else dismiss();
+    const result = onConfirm();
+    const finish = (saveError: string | void) => { if (saveError) setError(saveError); else dismiss(); };
+    if (result instanceof Promise) void result.then(finish);
+    else finish(result);
   };
 
   return <dialog ref={dialog} role="alertdialog" className="modal-dialog offset-continue-dialog" aria-labelledby={titleId} aria-describedby={`${titleId}-message`}
@@ -68,12 +69,12 @@ function OffsetContinueConfirmation({ onCancel, onConfirm, message, title, close
 
 export { OffsetContinueConfirmation as PreparationSaveDialog };
 
-export function useOffsetContinueConfirmation(onConfirm: () => void) {
+export function useOffsetContinueConfirmation(onConfirm: () => string | void | Promise<string | void>) {
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
   return {
     requestConfirmation: () => setOpen(true),
-    confirmation: open ? <OffsetContinueConfirmation onCancel={close} onConfirm={onConfirm} closeBeforeConfirm /> : null,
+    confirmation: open ? <OffsetContinueConfirmation onCancel={close} onConfirm={onConfirm} /> : null,
   };
 }
 
@@ -84,16 +85,21 @@ export function OffsetCompletedPreparationDialog({ onClose }: { onClose: () => v
 export function useOffsetPreparationSave({ canEdit, validate, persist, onClose, onSaved }: {
   canEdit: boolean;
   validate: (action: OffsetPreparationSaveAction) => string;
-  persist: (action: OffsetPreparationSaveAction) => string;
+  persist: (action: OffsetPreparationSaveAction) => string | Promise<string>;
   onClose: () => void;
   onSaved?: (action: OffsetPreparationSaveAction) => void;
 }) {
   const [popup, setPopup] = useState<{ message: string } | "confirm" | null>(null);
-  const finish = (action: OffsetPreparationSaveAction) => {
-    const error = validate(action) || persist(action);
-    if (error) return error;
-    onClose();
-    onSaved?.(action);
+  const finish = (action: OffsetPreparationSaveAction): string | void | Promise<string | void> => {
+    const validation = validate(action);
+    if (validation) return validation;
+    const complete = (error: string) => {
+      if (error) return error;
+      onClose();
+      onSaved?.(action);
+    };
+    const result = persist(action);
+    return result instanceof Promise ? result.then(complete) : complete(result);
   };
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -113,8 +119,9 @@ export function useOffsetPreparationSave({ canEdit, validate, persist, onClose, 
       setPopup(error ? { message: error } : "confirm");
       return;
     }
-    const error = finish(action);
-    if (error) setPopup({ message: error });
+    const result = finish(action);
+    if (result instanceof Promise) void result.then((error) => { if (error) setPopup({ message: error }); });
+    else if (result) setPopup({ message: result });
   };
   return {
     handleSubmit,

@@ -60,7 +60,7 @@ function DeactivateBoardTypeModal({ boardType, onClose, onConfirm }: { boardType
 }
 
 export function BoardTypesView() {
-  const { boardTypes, canManageBoardTypes, saveBoardType, deactivateBoardType } = useBoardTypes();
+  const { boardTypes, canManageBoardTypes, error, saveBoardType, deactivateBoardType } = useBoardTypes();
   const [editing, setEditing] = useState<BoardType | null>(null);
   const [adding, setAdding] = useState(false);
   const [deactivating, setDeactivating] = useState<BoardType | null>(null);
@@ -80,6 +80,7 @@ export function BoardTypesView() {
   if (!canManageBoardTypes) return null;
 
   return <>
+    {error ? <p role="alert" className="project-form-error">{error}</p> : null}
     <div className="page-intro"><div><h1>Board Type Management</h1><p>Manage board type options used by project material specifications.</p></div><Button type="button" icon="plus" onClick={() => setAdding(true)}>Add Board Type</Button></div>
     <div className="filter-card card">
       <label className="search-field">
@@ -102,8 +103,8 @@ export function BoardTypesView() {
         {!filteredBoardTypes.length ? <tr><td colSpan={6}>No board types found.</td></tr> : null}
       </tbody></table></div>
     </section>
-    {adding ? <BoardTypeFormModal boardType={null} onClose={() => setAdding(false)} onSave={(draft) => { saveBoardType(draft); setAdding(false); }} /> : null}
-    {editing ? <BoardTypeFormModal boardType={editing} onClose={() => setEditing(null)} onSave={(draft) => { saveBoardType(draft, editing.id); setEditing(null); }} /> : null}
-    {deactivating ? <DeactivateBoardTypeModal boardType={deactivating} onClose={() => setDeactivating(null)} onConfirm={() => { deactivateBoardType(deactivating.id); setDeactivating(null); }} /> : null}
+    {adding ? <BoardTypeFormModal boardType={null} onClose={() => setAdding(false)} onSave={(draft) => { void saveBoardType(draft).then(() => setAdding(false)).catch(() => window.alert("Board type could not be saved.")); }} /> : null}
+    {editing ? <BoardTypeFormModal boardType={editing} onClose={() => setEditing(null)} onSave={(draft) => { void saveBoardType(draft, editing.id).then(() => setEditing(null)).catch(() => window.alert("Board type could not be saved.")); }} /> : null}
+    {deactivating ? <DeactivateBoardTypeModal boardType={deactivating} onClose={() => setDeactivating(null)} onConfirm={() => { void deactivateBoardType(deactivating.id).then(() => setDeactivating(null)).catch(() => window.alert("Board type could not be deactivated.")); }} /> : null}
   </>;
 }

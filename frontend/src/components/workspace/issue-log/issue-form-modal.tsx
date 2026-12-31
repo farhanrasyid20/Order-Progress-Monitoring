@@ -38,9 +38,9 @@ export function IssueFormModal({ editing, projectId, onClose, onSaved }: IssueFo
   const updateForm = <Key extends keyof IssueFormValues>(key: Key, value: IssueFormValues[Key]) => {
     setForm((current) => ({ ...current, [key]: value }));
   };
-  const handleSave = (event: FormEvent<HTMLFormElement>) => {
+  const handleSave = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const result = saveIssue({ ...form, preparedBy }, editing?.id);
+    const result = await saveIssue({ ...form, preparedBy }, editing?.id);
     if (result) { setError(result); return; }
     onSaved?.();
     onClose();

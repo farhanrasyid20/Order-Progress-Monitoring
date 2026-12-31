@@ -227,8 +227,11 @@ export function WorkflowStageView({
   }, [completedOrderIds, convertingTableFilter, pic, query, queueFilterValues, queueOrders, tableFilters, recordStatus]);
   const pagination = useTablePagination(filteredQueueOrders);
   const exportReport = useMemo(
-    () => closingStage ? buildClosingExportReport(filteredQueueOrders, closingStage) : dateRangeExport ? dateRangeExport(orders) : null,
-    [closingStage, dateRangeExport, filteredQueueOrders, orders],
+    () => {
+      const orders = filteredQueueOrders;
+      return closingStage ? buildClosingExportReport(orders, closingStage) : dateRangeExport ? dateRangeExport(orders) : null;
+    },
+    [closingStage, dateRangeExport, filteredQueueOrders],
   );
   const resetPage = pagination.resetPage;
   const hasRecordFilterCards = Boolean(convertingTableFilter && convertingTableFilter !== "sample");
@@ -352,11 +355,10 @@ export function WorkflowStageView({
       </OrderCard>
 
       {displayedHistoryOrder ? (
-        <ProjectHistoryModal order={displayedHistoryOrder} closingStage={detailEditOnly ? stage : undefined} onClose={() => setHistoryOrder(null)} onEditProject={stage === "offset-prepress" && displayedHistoryOrder.workflow.currentStatus !== "cancelled"
+        <ProjectHistoryModal order={displayedHistoryOrder} {...(detailEditOnly ? { covered: Boolean(editingOrder) } : {})} closingStage={detailEditOnly ? stage : undefined} onClose={() => setHistoryOrder(null)} onEditProject={stage === "offset-prepress" && displayedHistoryOrder.workflow.currentStatus !== "cancelled"
           ? (values) => editProject(displayedHistoryOrder.id, values, "offset-prepress") : undefined} onEditPreparation={canEditClosingOrder ? () => {
           const current = orders.find((order) => order.id === displayedHistoryOrder.id);
           if (!current || !canEditClosingStage(current, stage)) return;
-          setHistoryOrder(null);
           setEditingOrder(current);
         } : canRequestPreparationEdit ? () => {
           if (stage === "offset-varnish" || stage === "offset-press") setHistoryOrder(null);
@@ -369,7 +371,7 @@ export function WorkflowStageView({
           window.setTimeout(() => setToastMessage(""), 3200);
         } : undefined} offsetDetails={stage.startsWith("offset-")} showOffsetPrepressPreparation={stage === "offset-prepress"} offsetPreparationDetails={historyDetailsStage} requirementKind={stage === "tooling-progress" ? "tooling" : stage === "rubber-order-setting" ? "rubber" : undefined} materialRequest={stage === "material-request" || stage === "offset-material-request"} sampleProgress={stage === "sample-progress"} />
       ) : null}
-      {editError ? <PreparationSaveDialog dismissOnBackdrop title="Record Locked" message={editError} onCancel={() => setEditingOrder(null)} /> : editingOrder && renderEditModal({
+      {editError ? <PreparationSaveDialog dismissOnBackdrop title="Record Locked" message={editError} onCancel={() => setEditingOrder(null)} /> : editingOrder && <div className={detailEditOnly && historyOrder ? "stacked-modal-front" : undefined}>{renderEditModal({
         order: editingOrder,
         onClose: () => setEditingOrder(null),
         onPreparationSaved: preparationLabel ? (action) => {
@@ -380,7 +382,7 @@ export function WorkflowStageView({
           setToastMessage(action === "continue" ? `Tooling / Plate for ${editingOrder.no} was completed.` : `Tooling / Plate draft for ${editingOrder.no} was saved.`);
           window.setTimeout(() => setToastMessage(""), 3200);
         } : undefined,
-      })}
+      })}</div>}
       {toastMessage ? <div className="toast-message" role="status">{toastMessage}</div> : null}
     </>
   );

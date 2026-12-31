@@ -87,7 +87,7 @@ export function OffsetToolingAddModal({ onClose }: { onClose: () => void }) {
 }
 
 /** Reuses the existing wide Add Tooling shell for a Prepress-only draft. */
-export function OffsetToolingDraftModal({ order, mode, draftValues, onSaveDraft, onClose }: { order: Order; mode: "add" | "edit"; draftValues?: OffsetToolingDraft; onSaveDraft: (values: OffsetToolingValues) => string; onClose: () => void }) {
+export function OffsetToolingDraftModal({ order, mode, draftValues, onSaveDraft, onClose }: { order: Order; mode: "add" | "edit"; draftValues?: OffsetToolingDraft; onSaveDraft: (values: OffsetToolingValues) => string | Promise<string>; onClose: () => void }) {
   const [values, setValues] = useState<ToolingFormValues>(() => ({
     ...emptyValues(), mcNo: order.mainData.mcNo || order.no, grammage: order.mainData.grammage || "", ...draftValues,
     status: toolingFormStatus(draftValues?.status),
@@ -98,7 +98,11 @@ export function OffsetToolingDraftModal({ order, mode, draftValues, onSaveDraft,
     event.preventDefault();
     const error = validateOffsetToolingValues(values, mode === "edit" ? "draft" : "add", draftValues);
     if (error || !values.status) setSaveError(error || "Select a Tooling Status.");
-    else setSaveError(onSaveDraft({ ...values, status: values.status }));
+    else {
+      const result = onSaveDraft({ ...values, status: values.status });
+      if (result instanceof Promise) void result.then(setSaveError);
+      else setSaveError(result);
+    }
   };
 
   return <ModalFrame title={mode === "edit" ? "Edit Tooling" : "Add Tooling"} copy={`Save a Tooling draft for ${order.no}. It will not create an order until Update Preparation.`} onClose={onClose}>
@@ -117,7 +121,7 @@ function ToolingContinueDialog({ title, message, reason, onDismiss, onContinue, 
   message: string;
   reason?: string;
   onDismiss: () => void;
-  onContinue?: () => string;
+  onContinue?: () => string | Promise<string>;
   onSaved?: () => void;
   dismissOnBackdrop?: boolean;
 }) {
@@ -140,13 +144,13 @@ function ToolingContinueDialog({ title, message, reason, onDismiss, onContinue, 
 
   function confirm() {
     if (!dialog.current?.open || !onContinue) return;
-    const saveError = onContinue();
-    if (saveError) {
-      setError(saveError);
-      return;
-    }
-    dismiss();
-    onSaved?.();
+    const result = onContinue();
+    const finish = (saveError: string) => {
+      if (saveError) { setError(saveError); return; }
+      dismiss(); onSaved?.();
+    };
+    if (result instanceof Promise) void result.then(finish);
+    else finish(result);
   }
 
   return <dialog ref={dialog} role="alertdialog" className="modal-dialog offset-continue-dialog" aria-labelledby={titleId} aria-describedby={`${titleId}-message`}
@@ -226,9 +230,10 @@ export function OffsetToolingEditModal({ order, onClose, onSaved }: { order: Ord
       } else setPopup({ message: "Have you completed all tooling information correctly?", confirm: true });
       return;
     }
-    const error = persist("draft");
-    if (error) setPopup({ message: error });
-    else finishSave("draft");
+    const result = persist("draft");
+    const finish = (error: string) => { if (error) setPopup({ message: error }); else finishSave("draft"); };
+    if (result instanceof Promise) void result.then(finish);
+    else finish(result);
   };
   const revising = order.qcRevisionTarget === "offset-plate" || Boolean(order.qcRevisionTargets?.includes("offset-plate"));
   const specificationSelect = <K extends "grammage" | "priority" | "machine">(label: string, key: K, options: readonly string[]) => <label className="modal-field"><span>{label}</span><select value={values[key]} disabled={!canEdit || (!revising && Boolean(record?.[key]?.trim()))} onChange={(event) => update(key, event.target.value as OffsetToolingValues[K])}><option value="">Select {label.toLowerCase()}...</option>{values[key].trim() && !options.includes(values[key]) && <option value={values[key]}>{values[key]}</option>}{options.map((option) => <option key={option} value={option}>{option}</option>)}</select></label>;

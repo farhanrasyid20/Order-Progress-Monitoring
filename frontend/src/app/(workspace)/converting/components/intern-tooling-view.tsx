@@ -37,7 +37,7 @@ export function InternToolingView() {
   const filtered = useMemo(() => filterInternTooling(queue, query, pic, process, status), [queue, query, pic, process, status]);
   const people = useMemo(() => [...new Set(queue.map(internToolingPic))].sort(), [queue]);
   const pagination = useTablePagination(filtered);
-  const exportReport = useMemo(() => internToolingExport(orders), [orders]);
+  const exportReport = useMemo(() => internToolingExport(filtered), [filtered]);
   const detail = orders.find((order) => order.id === detailId);
   const edit = orders.find((order) => order.id === editId);
   const offset = detail?.workflow.preparationType === "offset";

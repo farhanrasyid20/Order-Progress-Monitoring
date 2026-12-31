@@ -7,6 +7,7 @@ import { TablePagination } from "@/components/ui/table-pagination";
 import { useTablePagination } from "@/hooks/use-table-pagination";
 import { UserFormModal } from "./user-form-modal";
 import { DeleteUserModal } from "./delete-user-modal";
+import { ResetPasswordModal } from "./reset-password-modal";
 import {
   UserTable,
   type ManagedUser,
@@ -15,10 +16,11 @@ import {
 
 /** Self-contained User Management screen and its local mock-data interactions. */
 export function UsersView() {
-  const { users, setUsers } = useUsers();
+  const { users, error, saveUser, deactivateUser, resetPassword } = useUsers();
   const [editingUser, setEditingUser] = useState<ManagedUser | null>(null);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [deletingUser, setDeletingUser] = useState<ManagedUser | null>(null);
+  const [resettingUser, setResettingUser] = useState<ManagedUser | null>(null);
   const pagination = useTablePagination(users);
 
   const closeForm = () => {
@@ -36,26 +38,12 @@ export function UsersView() {
     setIsFormOpen(true);
   };
 
-  const saveUser = (draft: UserDraft) => {
-    if (editingUser) {
-      setUsers((currentUsers) =>
-        currentUsers.map((user) =>
-          user.id === editingUser.id ? { ...user, ...draft } : user,
-        ),
-      );
-    } else {
-      setUsers((currentUsers) => [
-        {
-          id: `user-${Date.now()}`,
-          ...draft,
-          lastActive: "Just now",
-        },
-        ...currentUsers,
-      ]);
-    }
-
-    pagination.resetPage();
-    closeForm();
+  const handleSaveUser = async (draft: UserDraft) => {
+    try {
+      await saveUser(draft, editingUser?.id);
+      pagination.resetPage();
+      closeForm();
+    } catch { window.alert("User could not be saved. Check the data and try again."); }
   };
 
   const activeUserCount = users.filter((user) => user.status === "Active").length;
@@ -71,6 +59,7 @@ export function UsersView() {
           Add User
         </Button>
       </div>
+      {error ? <p role="alert" className="project-form-error">{error}</p> : null}
 
       <section className="card users-card" aria-labelledby="users-table-title">
         <div className="section-head">
@@ -81,7 +70,7 @@ export function UsersView() {
             </p>
           </div>
         </div>
-        <UserTable users={pagination.pageItems} onEdit={openEditForm} onDelete={setDeletingUser} />
+        <UserTable users={pagination.pageItems} onEdit={openEditForm} onDelete={setDeletingUser} onResetPassword={setResettingUser} />
         <TablePagination
           page={pagination.page}
           pageCount={pagination.pageCount}
@@ -96,14 +85,17 @@ export function UsersView() {
         <UserFormModal
           user={editingUser}
           onClose={closeForm}
-          onSave={saveUser}
+          onSave={handleSaveUser}
         />
       ) : null}
       {deletingUser ? <DeleteUserModal user={deletingUser} onClose={() => setDeletingUser(null)} onConfirm={() => {
-        setUsers(current => current.filter(user => user.id !== deletingUser.id));
-        setDeletingUser(null);
-        pagination.resetPage();
+        void deactivateUser(deletingUser.id).then(() => {
+          setDeletingUser(null);
+          pagination.resetPage();
+        }).catch(() => window.alert("User could not be deactivated."));
       }} /> : null}
+      {resettingUser ? <ResetPasswordModal user={resettingUser} onClose={() => setResettingUser(null)}
+        onSave={(password, confirmation) => resetPassword(resettingUser.id, password, confirmation)} /> : null}
     </>
   );
 }

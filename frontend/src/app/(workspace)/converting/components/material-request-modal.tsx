@@ -66,10 +66,10 @@ function MaterialRequestForm({ order, onClose, offset = false }: MaterialRequest
   const canContinue = (!isParallelPreparationPending(order) || status === "released" || status === "received") &&
     (!offset || Boolean(offsetNextStep));
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const continueWorkflow = submitMode.current === "continue" && canContinue;
-    saveMaterialRequest(
+    const error = await saveMaterialRequest(
       order.id,
       {
         source: order.materialRequestSource,
@@ -85,6 +85,7 @@ function MaterialRequestForm({ order, onClose, offset = false }: MaterialRequest
       },
       continueWorkflow,
     );
+    if (error) { window.alert(error); return; }
     onClose();
   };
 

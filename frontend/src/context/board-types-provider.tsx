@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useAuth } from "@/context/auth-provider";
+import { api, csrf } from "@/lib/api/client";
 
 export const boardCategories = ["Single Wall", "Double Wall", "Duplex/Paperboard"] as const;
 export type BoardCategory = (typeof boardCategories)[number];
@@ -15,77 +16,52 @@ export type BoardType = {
 };
 export type BoardTypeDraft = Pick<BoardType, "name" | "category" | "fluteType">;
 
-const storageKey = "cots-board-types-v1";
-const defaultBoardTypes: BoardType[] = [
-  { id: "single-b", name: "Single B", category: "Single Wall", fluteType: "B", status: "Active" },
-  { id: "single-c", name: "Single C", category: "Single Wall", fluteType: "C", status: "Active" },
-  { id: "double-bc", name: "Double BC", category: "Double Wall", fluteType: "BC", status: "Active" },
-  { id: "double-be", name: "Double BE", category: "Double Wall", fluteType: "BE", status: "Active" },
-  { id: "duplex", name: "Duplex", category: "Duplex/Paperboard", fluteType: "", status: "Active" },
-];
-
-function validBoardType(value: unknown): value is BoardType {
-  return Boolean(value) && typeof value === "object" &&
-    typeof (value as BoardType).id === "string" &&
-    typeof (value as BoardType).name === "string" &&
-    boardCategories.includes((value as BoardType).category) &&
-    typeof (value as BoardType).fluteType === "string" &&
-    ["Active", "Inactive"].includes((value as BoardType).status);
-}
-
 const BoardTypesContext = createContext<{
   boardTypes: BoardType[];
   activeBoardTypes: BoardType[];
   canManageBoardTypes: boolean;
-  saveBoardType: (draft: BoardTypeDraft, id?: string) => void;
-  deactivateBoardType: (id: string) => void;
+  error: string | null;
+  saveBoardType: (draft: BoardTypeDraft, id?: string) => Promise<void>;
+  deactivateBoardType: (id: string) => Promise<void>;
 } | null>(null);
 
 export function BoardTypesProvider({ children }: { children: ReactNode }) {
-  const { user } = useAuth();
-  const [boardTypes, setBoardTypes] = useState<BoardType[]>(defaultBoardTypes);
-  const [ready, setReady] = useState(false);
+  const { user, ready } = useAuth();
+  const [boardTypes, setBoardTypes] = useState<BoardType[]>([]);
+  const [error, setError] = useState<string | null>(null);
   const canManageBoardTypes = user?.role === "Superadmin";
 
   useEffect(() => {
     let active = true;
-    queueMicrotask(() => {
-      if (!active) return;
-      try {
-        const saved: unknown = JSON.parse(window.localStorage.getItem(storageKey) ?? "null");
-        if (Array.isArray(saved) && saved.every(validBoardType)) setBoardTypes(saved);
-      } catch {
-        // Default board types remain available if local storage cannot be read.
-      }
-      setReady(true);
-    });
+    if (ready && user) api<{ data: { boardTypes: BoardType[] } }>("/board-types")
+      .then((response) => { if (active) { setBoardTypes(response.data.boardTypes); setError(null); } })
+      .catch(() => { if (active) { setBoardTypes([]); setError("Board types could not be loaded from the server."); } });
     return () => { active = false; };
-  }, []);
-
-  useEffect(() => {
-    if (!ready) return;
-    try { window.localStorage.setItem(storageKey, JSON.stringify(boardTypes)); }
-    catch { /* Changes remain available for the active session. */ }
-  }, [boardTypes, ready]);
+  }, [ready, user]);
 
   const value = useMemo(() => ({
     boardTypes,
     activeBoardTypes: boardTypes.filter((boardType) => boardType.status === "Active"),
     canManageBoardTypes,
-    saveBoardType: (draft: BoardTypeDraft, id?: string) => {
-      if (!canManageBoardTypes) return;
+    error,
+    saveBoardType: async (draft: BoardTypeDraft, id?: string) => {
+      if (!canManageBoardTypes) throw new Error("Forbidden");
       const normalized = { ...draft, name: draft.name.trim(), fluteType: draft.fluteType.trim() };
-      setBoardTypes((current) => id
-        ? current.map((boardType) => boardType.id === id ? { ...boardType, ...normalized } : boardType)
-        : [{ id: `board-type-${Date.now()}`, ...normalized, status: "Active" }, ...current]);
+      await csrf();
+      const response = await api<{ data: { boardType: BoardType } }>(id ? `/board-types/${encodeURIComponent(id)}` : "/board-types", {
+        method: id ? "PUT" : "POST", body: JSON.stringify(normalized),
+      });
+      setBoardTypes((current) => id ? current.map((boardType) => boardType.id === id ? response.data.boardType : boardType) : [response.data.boardType, ...current]);
     },
-    deactivateBoardType: (id: string) => {
-      if (!canManageBoardTypes) return;
+    deactivateBoardType: async (id: string) => {
+      if (!canManageBoardTypes) throw new Error("Forbidden");
+      await csrf();
+      const response = await api<{ data: { boardType: BoardType } }>(`/board-types/${encodeURIComponent(id)}`, { method: "DELETE" });
       setBoardTypes((current) => current.map((boardType) =>
-        boardType.id === id ? { ...boardType, status: "Inactive" } : boardType,
+        boardType.id === id ? response.data.boardType : boardType,
       ));
     },
-  }), [boardTypes, canManageBoardTypes]);
+  }), [boardTypes, canManageBoardTypes, error]);
 
   return <BoardTypesContext.Provider value={value}>{children}</BoardTypesContext.Provider>;
 }

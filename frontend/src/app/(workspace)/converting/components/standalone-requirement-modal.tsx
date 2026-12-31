@@ -19,7 +19,7 @@ export type StandaloneRequirementModalProps = {
   onClose: () => void;
   project?: Order;
   initialRequirement?: RequirementUpdateValues;
-  onSaveRequirement?: (values: RequirementUpdateValues) => string | void;
+  onSaveRequirement?: (values: RequirementUpdateValues) => string | void | Promise<string | void>;
   onSaved?: RequirementSaved;
   /** The detail is already persisted in Incoming Design and can be saved directly. */
   saveImmediately?: boolean;

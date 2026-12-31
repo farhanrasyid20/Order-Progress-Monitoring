@@ -1,26 +1,61 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useWorkflowOrders } from "@/context/workflow-provider";
 import { useAuth } from "@/context/auth-provider";
 import { initialIssues } from "@/data/issues";
 import { isActiveProject } from "@/lib/workflow/shared/active-project";
 import { issueProjectInfo } from "@/lib/workflow/workspace/issue-log/issue-project";
 import type { IssueFormValues, IssueRecord } from "@/types/issue";
+import { api, csrf } from "@/lib/api/client";
 
 type IssuesContextValue = {
   issues: IssueRecord[];
-  saveIssue: (values: IssueFormValues, issueId?: number) => string | null;
+  saveIssue: (values: IssueFormValues, issueId?: number) => string | null | Promise<string | null>;
 };
 
 const IssuesContext = createContext<IssuesContextValue | null>(null);
 
 /** Shared session state, matching the existing frontend-only order storage. */
 export function IssuesProvider({ children }: { children: ReactNode }) {
-  const { orders } = useWorkflowOrders();
+  const { orders, backendProjectIds } = useWorkflowOrders();
   const { user } = useAuth();
   const [issues, setIssues] = useState<IssueRecord[]>(initialIssues);
+  const [backendIssues, setBackendIssues] = useState<IssueRecord[]>([]);
+  const backendIds = useMemo(() => new Set(backendProjectIds ?? []), [backendProjectIds]);
+  useEffect(() => {
+    const exportSessionIssues = () => window.dispatchEvent(new CustomEvent("cots:legacy-export-issues-result", { detail: issues }));
+    window.addEventListener("cots:legacy-export-issues", exportSessionIssues);
+    return () => window.removeEventListener("cots:legacy-export-issues", exportSessionIssues);
+  }, [issues]);
+  useEffect(() => {
+    if (!backendProjectIds || user?.role !== "Superadmin") return;
+    let active = true;
+    api<{ data: { issues: IssueRecord[] } }>("/issues")
+      .then((response) => { if (active) setBackendIssues(response.data.issues.map((issue) => ({ ...issue, backendId: issue.id, id: -issue.id }))); })
+      .catch(() => { if (active) window.alert("Issue Log could not be loaded from the server."); });
+    return () => { active = false; };
+  }, [backendProjectIds, user?.role]);
   const saveIssue = useCallback((values: IssueFormValues, issueId?: number) => {
+    const backendExisting = issueId === undefined ? undefined : backendIssues.find((issue) => issue.id === issueId);
+    if (backendIds.has(values.incomingDesignId ?? "") || backendExisting) {
+      return (async () => {
+        try {
+          await csrf();
+          const path = backendExisting ? `/issues/${backendExisting.backendId}` : "/issues";
+          const response = await api<{ data: { issue: IssueRecord } }>(path, {
+            method: backendExisting ? "PUT" : "POST",
+            body: JSON.stringify({ ...values, ...(backendExisting ? { expectedUpdatedAt: backendExisting.updatedAt } : {}) }),
+          });
+          const saved = response.data.issue;
+          const mapped = { ...saved, backendId: saved.id, id: -saved.id };
+          setBackendIssues((current) => backendExisting
+            ? current.map((issue) => issue.id === backendExisting.id ? mapped : issue)
+            : [mapped, ...current]);
+          return null;
+        } catch { return "Issue could not be saved to the server. Reload and try again."; }
+      })();
+    }
     const existing = issueId === undefined ? undefined : issues.find((issue) => issue.id === issueId);
     if (issueId !== undefined && !existing) return "Issue not found.";
     const project = orders.find((order) => order.id === values.incomingDesignId);
@@ -62,8 +97,8 @@ export function IssuesProvider({ children }: { children: ReactNode }) {
       }, ...current];
     });
     return null;
-  }, [issues, orders, user?.name]);
-  const value = useMemo(() => ({ issues, saveIssue }), [issues, saveIssue]);
+  }, [issues, backendIssues, backendIds, orders, user?.name]);
+  const value = useMemo(() => ({ issues: [...backendIssues, ...issues], saveIssue }), [backendIssues, issues, saveIssue]);
   return <IssuesContext.Provider value={value}>{children}</IssuesContext.Provider>;
 }
 

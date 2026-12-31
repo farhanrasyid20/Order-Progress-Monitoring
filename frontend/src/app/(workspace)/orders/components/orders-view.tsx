@@ -9,6 +9,7 @@ import type { Order } from "@/types/order";
 import { OrderCard } from "@/components/shared/workflow/tables/order-card";
 import { OrderFilters } from "./order-filters";
 import { AddProjectModal } from "./add-project-modal";
+import { ImportProjectsModal } from "./import-projects-modal";
 import { CancelProjectModal } from "./cancel-project-modal";
 import { IncomingOrdersTable } from "./incoming-orders-table";
 import { OrderHistoryModal } from "./order-history-modal";
@@ -23,6 +24,7 @@ import {
   type ProjectVisibility,
 } from "@/lib/workflow/shared/active-project";
 import { buildIncomingDesignExportReport } from "@/lib/export/date-range-export";
+import { openIncomingDrawingEvent } from "@/lib/workflow/shared/drawing-required";
 
 export type OrdersViewProps = {
   initialAddModalOpen?: boolean;
@@ -39,6 +41,7 @@ export function OrdersView({
   const {
     orders,
     addProject,
+    refreshBackendProjects,
     cancelIncomingProject,
     completeIncomingPreparation,
   } = useWorkflowOrders();
@@ -48,10 +51,43 @@ export function OrdersView({
   const [projectVisibility, setProjectVisibility] = useState<ProjectVisibility>("active");
   const [workflowPhase, setWorkflowPhase] = useState<WorkflowPhase | "">("");
   const [isAddModalOpen, setIsAddModalOpen] = useState(initialAddModalOpen);
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [cancellingOrder, setCancellingOrder] = useState<Order | null>(null);
   const [detailOrder, setDetailOrder] = useState<Order | null>(null);
   const [pendingHistoryOrderNo, setPendingHistoryOrderNo] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState("");
+  const [highlightDrawingEdit, setHighlightDrawingEdit] = useState(false);
+
+  useEffect(() => {
+    const open = (event: Event) => {
+      const id = (event as CustomEvent<{ projectId: string }>).detail?.projectId;
+      const order = orders.find((candidate) => candidate.id === id);
+      if (!order) return;
+      setDetailOrder(order);
+      setPendingHistoryOrderNo(null);
+      setHighlightDrawingEdit(true);
+      window.setTimeout(() => setHighlightDrawingEdit(false), 2700);
+    };
+    window.addEventListener(openIncomingDrawingEvent, open);
+    return () => window.removeEventListener(openIncomingDrawingEvent, open);
+  }, [orders]);
+
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("drawingProject");
+    if (!id) return;
+    const order = orders.find((candidate) => candidate.id === id);
+    if (!order) return;
+    const openTimer = window.setTimeout(() => {
+      setDetailOrder(order);
+      setPendingHistoryOrderNo(null);
+      setHighlightDrawingEdit(true);
+      const params = new URLSearchParams(window.location.search);
+      params.delete("drawingProject");
+      window.history.replaceState(null, "", `${window.location.pathname}${params.size ? `?${params}` : ""}${window.location.hash}`);
+    }, 0);
+    const pulseTimer = window.setTimeout(() => setHighlightDrawingEdit(false), 2700);
+    return () => { window.clearTimeout(openTimer); window.clearTimeout(pulseTimer); };
+  }, [orders]);
 
   useEffect(() => {
     if (!initialAddModalOpen) {
@@ -100,8 +136,11 @@ export function OrdersView({
 
   const pagination = useTablePagination(filteredOrders, 50);
   const incomingExportReport = useMemo(
-    () => buildIncomingDesignExportReport(orders),
-    [orders],
+    () => {
+      const orders = filteredOrders;
+      return buildIncomingDesignExportReport(orders);
+    },
+    [filteredOrders],
   );
   const updatedHistoryOrder = pendingHistoryOrderNo
     ? orders.find((order) => order.id === pendingHistoryOrderNo) ?? null
@@ -133,6 +172,8 @@ export function OrdersView({
           <h1>Incoming Design</h1>
           <p>Manage design requests, drawing links, and design decisions.</p>
         </div>
+        <div className="modal-actions">
+        <button type="button" className="button button-secondary" onClick={() => setIsImportModalOpen(true)}><Icon name="file" size={16} /> Import Excel</button>
         <a
           className="button button-primary"
           href="/orders?create=1"
@@ -141,6 +182,7 @@ export function OrdersView({
           <Icon name="plus" size={16} />
           Add Project
         </a>
+        </div>
       </div>
 
       <OrderFilters
@@ -205,8 +247,8 @@ export function OrdersView({
       {isAddModalOpen ? (
         <AddProjectModal
           onClose={() => setIsAddModalOpen(false)}
-          onSubmit={(values) => {
-            const error = addProject(values);
+          onSubmit={async (values) => {
+            const error = await addProject(values);
             if (error) return error;
             setIsAddModalOpen(false);
             resetPage();
@@ -215,6 +257,11 @@ export function OrdersView({
           }}
         />
       ) : null}
+      {isImportModalOpen ? <ImportProjectsModal onClose={() => setIsImportModalOpen(false)} onImported={async () => {
+        if (refreshBackendProjects) await refreshBackendProjects();
+        resetPage(); setToastMessage("Projects imported as Draft.");
+        window.setTimeout(() => setToastMessage(""), 3200);
+      }} /> : null}
 
       {cancellingOrder ? (
         <CancelProjectModal
@@ -222,8 +269,8 @@ export function OrdersView({
             setDetailOrder(cancellingOrder);
             setCancellingOrder(null);
           }}
-          onConfirm={(reason) => {
-            const error = cancelIncomingProject(cancellingOrder.id, reason);
+          onConfirm={async (reason) => {
+            const error = await cancelIncomingProject(cancellingOrder.id, reason);
             if (error) return error;
             setCancellingOrder(null);
             resetPage();
@@ -237,13 +284,14 @@ export function OrdersView({
       {visibleDetailOrder ? (
         <OrderHistoryModal
           order={visibleDetailOrder}
+          highlightDrawingEdit={highlightDrawingEdit}
           onCancel={(order) => {
             setPendingHistoryOrderNo(null);
             setDetailOrder(null);
             setCancellingOrder(order);
           }}
-          onUpdatePreparation={(orderNo, values) => {
-            const error = completeIncomingPreparation(orderNo, values);
+          onUpdatePreparation={async (orderNo, values) => {
+            const error = await completeIncomingPreparation(orderNo, values);
             if (error) return error;
             resetPage();
             setPendingHistoryOrderNo(orderNo);

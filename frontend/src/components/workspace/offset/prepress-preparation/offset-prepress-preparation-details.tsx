@@ -50,13 +50,16 @@ export function OffsetPrepressPreparationDetails({ order, onSubmitted, onTooling
   const persistToolingDraft = (draft: OffsetToolingValues) => {
     if (!workflow) return "Project data is still loading. Try again.";
     const result = workflow.saveOffsetPreparationPlan(currentOrder.id, planValues(preparationOrders, draft), planSnapshot);
-    if (typeof result === "string") return result;
-    setPlanSnapshot(offsetPlanSnapshot(result));
-    setToolingDraft(result.offsetPreparationPlan?.tooling?.draft);
-    setToolingEditorMode(null);
-    setSaveError("");
-    onToolingDraftSaved?.();
-    return "";
+    const finish = (saved: Order | string) => {
+      if (typeof saved === "string") return saved;
+      setPlanSnapshot(offsetPlanSnapshot(saved));
+      setToolingDraft(saved.offsetPreparationPlan?.tooling?.draft);
+      setToolingEditorMode(null);
+      setSaveError("");
+      onToolingDraftSaved?.();
+      return "";
+    };
+    return result instanceof Promise ? result.then(finish) : finish(result);
   };
   const updatePreparationOrder = (index: number, value: PreparationOrderRow) => {
     setPreparationOrders((current) => current.map((kind, rowIndex) => rowIndex === index ? value : kind));
@@ -68,8 +71,16 @@ export function OffsetPrepressPreparationDetails({ order, onSubmitted, onTooling
     const nextDraft = kind === "tooling" ? undefined : toolingDraft;
     if (savedPlan) {
       const result = workflow.saveOffsetPreparationPlan(currentOrder.id, planValues(nextOrders, nextDraft), planSnapshot);
-      if (typeof result === "string") { setSaveError(result); return; }
-      setPlanSnapshot(offsetPlanSnapshot(result));
+      const finish = (saved: Order | string) => {
+        if (typeof saved === "string") { setSaveError(saved); return; }
+        setPlanSnapshot(offsetPlanSnapshot(saved));
+        setPreparationOrders(nextOrders);
+        setToolingDraft(nextDraft);
+        setSaveError("");
+      };
+      if (result instanceof Promise) { void result.then(finish); return; }
+      finish(result);
+      return;
     }
     setPreparationOrders(nextOrders);
     setToolingDraft(nextDraft);
@@ -77,10 +88,10 @@ export function OffsetPrepressPreparationDetails({ order, onSubmitted, onTooling
   };
   const updatePreparation = () => {
     if (updateDisabled) return;
-    const error = workflow.submitOffsetMaterialPreparation(currentOrder.id, submission, planSnapshot);
-    if (error) { setSaveError(error); return; }
-    setSaveError("");
-    onSubmitted?.();
+    const result = workflow.submitOffsetMaterialPreparation(currentOrder.id, submission, planSnapshot);
+    const finish = (error: string) => { if (error) { setSaveError(error); return; } setSaveError(""); onSubmitted?.(); };
+    if (result instanceof Promise) void result.then(finish);
+    else finish(result);
   };
   return <>
     <section className="project-form-section">

@@ -29,9 +29,10 @@ export function SampleEditModal({ order, onClose }: SampleEditModalProps) {
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [onClose]);
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    advanceOrder(order.id, { pic, deadline }, { pic, deadline, sampleNumber, notes });
+    const error = await advanceOrder(order.id, { pic, deadline }, { pic, deadline, sampleNumber, notes });
+    if (error) { window.alert(error); return; }
     onClose();
   };
 

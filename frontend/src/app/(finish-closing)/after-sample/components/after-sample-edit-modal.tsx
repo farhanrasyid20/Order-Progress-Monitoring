@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useState, type FormEvent } from "react";
+import { useModalFocus } from "@/hooks/use-modal-focus";
 import { useWorkflowOrders } from "@/context/workflow-provider";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -21,6 +22,7 @@ export function AfterSampleEditModal({
   onClose,
 }: AfterSampleEditModalProps) {
   const titleId = useId();
+  useModalFocus(`${titleId}-dialog`);
   const { completeSampleDecision, returnSampleRevision, currentUserRole } = useWorkflowOrders();
   const [pic] = useState(order.pic);
   const [decision, setDecision] = useState("Sample Approve / Continue to Production");
@@ -47,9 +49,9 @@ export function AfterSampleEditModal({
     setSaving(true);
     try {
       const attachment = file ? await readSampleAttachment(file) : undefined;
-      const result = decision === "Revision"
+      const result = await (decision === "Revision"
         ? returnSampleRevision(order.id, revisionTargets, notes, order.updatedAt, attachment)
-        : completeSampleDecision(order.id, decision === "Sample Approve / Continue to Production" ? "approve" : "cancel", pic, notes, attachment, order.updatedAt);
+        : completeSampleDecision(order.id, decision === "Sample Approve / Continue to Production" ? "approve" : "cancel", pic, notes, attachment, order.updatedAt));
       if (result) setError(result); else onClose();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The selected file could not be read.");
@@ -65,6 +67,8 @@ export function AfterSampleEditModal({
       }}
     >
       <section
+        id={`${titleId}-dialog`}
+        tabIndex={-1}
         className="modal-dialog"
         role="dialog"
         aria-modal="true"

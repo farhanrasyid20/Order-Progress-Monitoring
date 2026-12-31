@@ -22,9 +22,10 @@ import {
 
 export type OrderHistoryModalProps = {
   order: Order;
+  highlightDrawingEdit?: boolean;
   onClose: () => void;
   onCancel: (order: Order) => void;
-  onUpdatePreparation: (orderNo: string, values: PreparationWorkflowUpdate) => string | void;
+  onUpdatePreparation: (orderNo: string, values: PreparationWorkflowUpdate) => string | void | Promise<string | void>;
 };
 
 function displayHistoryTime(value: string) {
@@ -75,7 +76,7 @@ function historyRemark(record: ProcessHistoryRecord) {
 }
 
 /** Feature-owned audit detail for every project update from the incoming queue. */
-export function OrderHistoryModal({ order, onClose, onCancel, onUpdatePreparation }: OrderHistoryModalProps) {
+export function OrderHistoryModal({ order, highlightDrawingEdit = false, onClose, onCancel, onUpdatePreparation }: OrderHistoryModalProps) {
   const titleId = useId();
   const [isEditing, setIsEditing] = useState(false);
   const [isEditingDrawing, setIsEditingDrawing] = useState(false);
@@ -90,7 +91,7 @@ export function OrderHistoryModal({ order, onClose, onCancel, onUpdatePreparatio
     mainData: order.mainData,
     entryType: order.lineage.entryType,
     previousProjectCode: order.lineage.sourceProjectNo ?? "",
-    preparationType: order.workflow.preparationType,
+    preparationType: order.workflow.preparationType ?? "",
     convertingRoute: order.workflow.convertingRoute ?? "",
     pic: order.pic === "-" ? "" : order.pic,
     projectDate: order.projectDate,
@@ -160,7 +161,7 @@ export function OrderHistoryModal({ order, onClose, onCancel, onUpdatePreparatio
     return <AddProjectModal
       order={order}
       onClose={() => setIsEditing(false)}
-      onSubmit={(values) => editProject(order.id, values)}
+      onSubmit={(values, draftAction) => editProject(order.id, values, undefined, draftAction)}
     />;
   }
 
@@ -212,7 +213,7 @@ export function OrderHistoryModal({ order, onClose, onCancel, onUpdatePreparatio
             </div>
           </div>
 
-          <IncomingPreparationDetails key={order.id} order={order} onCancel={onCancel} onUpdatePreparation={onUpdatePreparation} />
+          {order.workflow.currentStatus !== "draft" ? <IncomingPreparationDetails key={order.id} order={order} onCancel={onCancel} onUpdatePreparation={onUpdatePreparation} /> : null}
 
           {routeSection || projectInformationSection ? (
             <section className="project-form-section">
@@ -281,7 +282,7 @@ export function OrderHistoryModal({ order, onClose, onCancel, onUpdatePreparatio
               Submit Drawing
             </Button>
           ) : null}
-          <Button type="button" icon="pen" onClick={() => setIsEditing(true)} disabled={order.workflow.currentStatus === "cancelled"}>
+          <Button type="button" icon="pen" className={highlightDrawingEdit ? "drawing-edit-pulse" : undefined} onClick={() => setIsEditing(true)} disabled={order.workflow.currentStatus === "cancelled"}>
             Edit
           </Button>
           <Button type="button" variant="secondary" onClick={onClose}>
