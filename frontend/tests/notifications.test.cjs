@@ -18,7 +18,7 @@ function load(filename, cache = new Map()) {
   new Function("require", "module", "exports", code)(localRequire, loadedModule, loadedModule.exports);
   return loadedModule.exports;
 }
-const { projectNotifications } = load(path.resolve(__dirname, "../src/lib/project-notifications.ts"));
+const { projectNotifications } = load(path.resolve(__dirname, "../src/lib/workflow/shared/project-notifications.ts"));
 const record = (process, date, stage) => ({ process, stage, date, status: "updated", user: "User", remark: "", changeSummary: process + " saved" });
 const project = { id: "project-1", no: "2601001", processHistory: [
   record("new_project", "2026-01-01T08:00:00Z"),
@@ -50,7 +50,7 @@ test("notifications ignore invalid dates and limit the most recent results", () 
 });
 
 test("read notifications persist independently per account and merge without duplicates", () => {
-  const { notificationStorageKey, parseReadNotifications, storeReadNotifications } = load(path.resolve(__dirname, "../src/lib/notification-read-storage.ts"));
+  const { notificationStorageKey, parseReadNotifications, storeReadNotifications } = load(path.resolve(__dirname, "../src/lib/storage/notification-read-storage.ts"));
   const values = new Map();
   const storage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
   storeReadNotifications(storage, "design", ["event-1"]);

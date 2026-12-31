@@ -27,10 +27,10 @@ const stubs = {
   "@/components/ui/badge": {
     Badge: ({ children }) => React.createElement("span", null, children),
   },
-  "@/components/ui/use-table-pagination": {
+  "@/hooks/use-table-pagination": {
     DEFAULT_TABLE_PAGE_SIZE: 7,
   },
-  "@/lib/offset-labels": {
+  "@/lib/workflow/workspace/offset/offset-labels": {
     englishOffsetLabel: (value) => value,
   },
 };
@@ -149,7 +149,7 @@ const materialOptions = [
 ];
 
 test("Converting requirement cards show the five options and preserve active toggles and compact wrapping", () => {
-  const { RecordFilterCards } = load(path.resolve(sourceRoot, "components/workflow/record-filter-cards.tsx"));
+  const { RecordFilterCards } = load(path.resolve(sourceRoot, "components/shared/workflow/filters/record-filter-cards.tsx"));
   let selected = null;
   const element = RecordFilterCards({
     title: "Tooling Status",
@@ -192,7 +192,7 @@ test("Converting requirement cards show the five options and preserve active tog
 });
 
 test("Converting Search and PIC controls remain scoped and preserve OrderFilters defaults", () => {
-  const { OrderFilters } = load(path.resolve(sourceRoot, "app/orders/components/order-filters.tsx"));
+  const { OrderFilters } = load(path.resolve(sourceRoot, "app/(workspace)/orders/components/order-filters.tsx"));
   const props = {
     query: "", preparationType: "", pic: "", people: ["PIC A"],
     onQueryChange: () => {}, onPreparationTypeChange: () => {},
@@ -215,7 +215,7 @@ test("Converting Search and PIC controls remain scoped and preserve OrderFilters
 });
 
 test("queue tables opt into a contextual PIC column without changing default Designer", () => {
-  const { OrderTable } = load(path.resolve(sourceRoot, "components/workflow/order-table.tsx"));
+  const { OrderTable } = load(path.resolve(sourceRoot, "components/shared/workflow/tables/order-table.tsx"));
   const order = makeOrder();
   const defaultMarkup = renderToStaticMarkup(React.createElement(OrderTable, {
     orders: [order], queueLayout: true,
@@ -240,7 +240,7 @@ test("queue tables opt into a contextual PIC column without changing default Des
 });
 
 test("WorkflowStageView combines unpaginated search, PIC, and record status filters while keeping export raw", () => {
-  const source = sourceFile("components/workflow/workflow-stage-view.tsx");
+  const source = sourceFile("components/shared/workflow/views/workflow-stage-view.tsx");
   assert.match(source, /const filteredQueueOrders = useMemo/);
   assert.ok(source.indexOf("<OrderFilters") < source.indexOf("<RecordFilterCards"));
   assert.match(source, /\$\{order\.no\} \$\{order\.customer\} \$\{order\.product\} \$\{order\.mainData\.component/);
@@ -263,10 +263,10 @@ test("WorkflowStageView combines unpaginated search, PIC, and record status filt
 });
 
 test("only the three status pages request card filters; Sample Progress retains Search and PIC without note categories", () => {
-  const tooling = sourceFile("app/converting/components/tooling-progress-view.tsx");
-  const rubber = sourceFile("app/converting/components/rubber-order-setting-view.tsx");
-  const material = sourceFile("app/converting/components/material-request-view.tsx");
-  const sample = sourceFile("app/converting/components/sample-view.tsx");
+  const tooling = sourceFile("app/(workspace)/converting/components/tooling-progress-view.tsx");
+  const rubber = sourceFile("app/(workspace)/converting/components/rubber-order-setting-view.tsx");
+  const material = sourceFile("app/(workspace)/converting/components/material-request-view.tsx");
+  const sample = sourceFile("app/(workspace)/converting/components/sample-view.tsx");
 
   assert.match(tooling, /convertingTableFilter="tooling"/);
   assert.match(rubber, /convertingTableFilter="rubber"/);

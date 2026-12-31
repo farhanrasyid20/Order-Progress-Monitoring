@@ -24,7 +24,7 @@ const stubs = {
       return React.createElement("span", { ...props, "data-icon": name });
     },
   },
-  "@/components/workflow/workflow-provider": {
+  "@/context/workflow-provider": {
     workflowStageDetails: {},
   },
 };
@@ -149,7 +149,7 @@ function workflowButtonLabel(button) {
 }
 
 test("Incoming Design uses 50-item pagination and replaces its reset action with project status", () => {
-  const ordersViewSource = sourceFile("app/orders/components/orders-view.tsx");
+  const ordersViewSource = sourceFile("app/(workspace)/orders/components/orders-view.tsx");
   assert.match(ordersViewSource, /useTablePagination\(filteredOrders,\s*50\)/);
   assert.match(ordersViewSource, /showReset=\{false\}/);
   assert.match(ordersViewSource, /onAll=\{clearFilters\}/);
@@ -158,7 +158,7 @@ test("Incoming Design uses 50-item pagination and replaces its reset action with
   assert.match(ordersViewSource, /onProjectVisibilityChange=\{\(value\) => \{[\s\S]*setProjectVisibility\(value\);[\s\S]*setWorkflowPhase\(""\);[\s\S]*resetPage\(\);[\s\S]*\}\}/);
   assert.match(ordersViewSource, /onPhaseChange=\{[\s\S]*?resetPage\(\)/);
 
-  const { OrderFilters } = load(path.resolve(sourceRoot, "app/orders/components/order-filters.tsx"));
+  const { OrderFilters } = load(path.resolve(sourceRoot, "app/(workspace)/orders/components/order-filters.tsx"));
   const props = {
     query: "", preparationType: "", pic: "", people: [],
     onQueryChange: () => {}, onPreparationTypeChange: () => {},
@@ -209,7 +209,7 @@ test("Incoming Design uses 50-item pagination and replaces its reset action with
 });
 
 test("project visibility keeps active, completed, and cancelled projects distinct", () => {
-  const { matchesProjectVisibility } = load(path.resolve(sourceRoot, "lib/active-project.ts"));
+  const { matchesProjectVisibility } = load(path.resolve(sourceRoot, "lib/workflow/shared/active-project.ts"));
   const active = makeOrder();
   const completed = {
     ...makeOrder(),
@@ -236,7 +236,7 @@ test("project visibility keeps active, completed, and cancelled projects distinc
 });
 
 test("workflow cards retain their order, selection behavior, and visual-only arrows", () => {
-  const { WorkflowFilterCards } = load(path.resolve(sourceRoot, "app/orders/components/workflow-filter-cards.tsx"));
+  const { WorkflowFilterCards } = load(path.resolve(sourceRoot, "app/(workspace)/orders/components/workflow-filter-cards.tsx"));
   let selected = null;
   const element = WorkflowFilterCards({
     orders: [],
@@ -278,7 +278,7 @@ test("workflow cards retain their order, selection behavior, and visual-only arr
 });
 
 test("Incoming Design uses the newest non-empty Sample Progress production note", () => {
-  const { latestProductionNotes, IncomingOrdersTable } = load(path.resolve(sourceRoot, "app/orders/components/incoming-orders-table.tsx"));
+  const { latestProductionNotes, IncomingOrdersTable } = load(path.resolve(sourceRoot, "app/(workspace)/orders/components/incoming-orders-table.tsx"));
   const order = makeOrder([
     sampleRecord("Older note", "2026-10-30T10:00:00.000Z", 1),
     sampleRecord("", "2026-11-01T10:00:00.000Z", 2),
@@ -320,8 +320,8 @@ test("Incoming Design uses the newest non-empty Sample Progress production note"
 });
 
 test("Offset queue status displays only its stored handoff remark", () => {
-  const { OrderTable } = load(path.resolve(sourceRoot, "components/workflow/order-table.tsx"));
-  const { ProjectHistoryModal } = load(path.resolve(sourceRoot, "components/workflow/project-history-modal.tsx"));
+  const { OrderTable } = load(path.resolve(sourceRoot, "components/shared/workflow/tables/order-table.tsx"));
+  const { ProjectHistoryModal } = load(path.resolve(sourceRoot, "components/shared/workflow/modals/project-history-modal.tsx"));
   const offsetOrder = (stage, offsetHandoffRemark) => ({
     ...makeOrder(),
     stage,
@@ -412,7 +412,7 @@ test("Offset queue status displays only its stored handoff remark", () => {
 });
 
 test("Offset Preparation Check keeps legacy status-only and draft records neutral", () => {
-  const { preparationChecks } = load(path.resolve(sourceRoot, "app/orders/components/incoming-orders-table.tsx"));
+  const { preparationChecks } = load(path.resolve(sourceRoot, "app/(workspace)/orders/components/incoming-orders-table.tsx"));
   const base = {
     ...makeOrder(),
     id: "offset-preparation-check",
@@ -455,7 +455,7 @@ test("Offset Preparation Check keeps legacy status-only and draft records neutra
 });
 
 test("Offset Prepress queue renders its four saved statuses and prepress remark without badges", () => {
-  const { OrderTable } = load(path.resolve(sourceRoot, "components/workflow/order-table.tsx"));
+  const { OrderTable } = load(path.resolve(sourceRoot, "components/shared/workflow/tables/order-table.tsx"));
   const order = {
     ...makeOrder(),
     stage: "offset-prepress",
@@ -486,7 +486,7 @@ test("Offset Prepress queue renders its four saved statuses and prepress remark 
 });
 
 test("every Offset Details modal renders the complete shared Add Project master data", () => {
-  const { ProjectHistoryModal } = load(path.resolve(sourceRoot, "components/workflow/project-history-modal.tsx"));
+  const { ProjectHistoryModal } = load(path.resolve(sourceRoot, "components/shared/workflow/modals/project-history-modal.tsx"));
   const mainData = {
     ...makeOrder().mainData,
     mcNo: "MC-001",

@@ -44,7 +44,7 @@ function sourceFile(relativePath) {
   return fs.readFileSync(path.resolve(sourceRoot, relativePath), "utf8");
 }
 
-const exporter = load(path.resolve(sourceRoot, "lib/date-range-export.ts"));
+const exporter = load(path.resolve(sourceRoot, "lib/export/date-range-export.ts"));
 
 function requirement(sequence, orderDate = "2026-09-15", status = "ordered") {
   return {
@@ -159,6 +159,17 @@ test("date-range filtering is inclusive, supports one date, and validates ranges
   assert.equal(exporter.normalizeExportDate("2026-02-30"), null);
 });
 
+test("filtered export keeps every permitted row across table pages", () => {
+  const projects = Array.from({ length: 75 }, (_, index) => makeOrder({
+    id: `project-${index}`, no: `PSR#${index}`, customer: index < 60 ? "Permitted" : "Other",
+  }));
+  const filtered = projects.filter((order) => order.customer === "Permitted");
+  const report = exporter.buildIncomingDesignExportReport(filtered);
+  assert.equal(report.rows.length, 60);
+  assert.equal(exporter.filterRowsByDateRange(report.rows, "2026-09-14", "2026-09-14").rows.length, 60);
+  assert.equal(exporter.filterRowsByDateRange(report.rows, "2026-09-15", "2026-09-15").rows.length, 0);
+});
+
 test("all five reports use their required creation dates and preserve all lifecycle records", () => {
   const active = makeOrder({ id: "active" });
   const completed = makeOrder({
@@ -270,18 +281,18 @@ test("all five requested pages use the compact date-range export controls", () =
   assert.match(controls, /variant="secondary"/);
   assert.match(controls, /No records found for the selected date range/);
 
-  const ordersView = sourceFile("app/orders/components/orders-view.tsx");
+  const ordersView = sourceFile("app/(workspace)/orders/components/orders-view.tsx");
   assert.match(ordersView, /DateRangeExportControls/);
   assert.match(ordersView, /buildIncomingDesignExportReport\(orders\)/);
 
-  const stageView = sourceFile("components/workflow/workflow-stage-view.tsx");
+  const stageView = sourceFile("components/shared/workflow/views/workflow-stage-view.tsx");
   assert.match(stageView, /dateRangeExport/);
   assert.match(stageView, /dateRangeExport\(orders\)/);
   [
-    ["app/converting/components/tooling-progress-view.tsx", "buildToolingExportReport"],
-    ["app/converting/components/rubber-order-setting-view.tsx", "buildRubberExportReport"],
-    ["app/converting/components/material-request-view.tsx", "buildMaterialRequestExportReport"],
-    ["app/converting/components/sample-view.tsx", "buildSampleProgressExportReport"],
+    ["app/(workspace)/converting/components/tooling-progress-view.tsx", "buildToolingExportReport"],
+    ["app/(workspace)/converting/components/rubber-order-setting-view.tsx", "buildRubberExportReport"],
+    ["app/(workspace)/converting/components/material-request-view.tsx", "buildMaterialRequestExportReport"],
+    ["app/(workspace)/converting/components/sample-view.tsx", "buildSampleProgressExportReport"],
   ].forEach(([filename, builder]) => {
     const source = sourceFile(filename);
     assert.match(source, new RegExp(`dateRangeExport=\\{${builder}\\}`));

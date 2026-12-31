@@ -8,6 +8,8 @@ export type IssueHistory = {
 
 export type IssueRecord = {
   id: number;
+  backendId?: number;
+  updatedAt?: string;
   incomingDesignId: string | null;
   projectCode: string;
   source: string;
@@ -27,4 +29,4 @@ export type IssueRecord = {
 };
 
 
-export type IssueFormValues = Omit<IssueRecord, "id" | "history">;
+export type IssueFormValues = Omit<IssueRecord, "id" | "history" | "backendId" | "updatedAt">;

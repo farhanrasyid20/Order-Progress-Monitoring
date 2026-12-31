@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Icon, type IconName } from "@/components/ui/icon";
-import { useWorkflowOrders } from "@/components/workflow/workflow-provider";
+import { useWorkflowOrders } from "@/context/workflow-provider";
 import type { Order, WorkflowStage } from "@/types/order";
 
 type LandingWorkflowColumn = {

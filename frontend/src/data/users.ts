@@ -1,4 +1,4 @@
-import type { ManagedUser } from "@/app/users/components/user-table";
+import type { ManagedUser } from "@/app/(system)/users/components/user-table";
 
 /** Frontend demo accounts; each account uses the password "password". */
 export const demoUsers: ManagedUser[] = [

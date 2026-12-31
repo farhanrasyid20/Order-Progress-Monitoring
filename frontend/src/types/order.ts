@@ -109,6 +109,8 @@ export type DrawingSubmission = {
   /** File name selected by the designer, retained even when the server path is added later. */
   drawingFileName?: string;
   notes: string;
+  /** Uploaded only for backend projects; legacy drawing links keep their existing workflow. */
+  designFile?: File;
 };
 export type ProjectCurrentStage =
   | "order"
@@ -118,6 +120,7 @@ export type ProjectCurrentStage =
   | "closing"
   | "completed";
 export type ProjectCurrentStatus =
+  | "draft"
   | "new"
   | "waiting"
   | "in_progress"
@@ -413,7 +416,7 @@ export type ProjectWorkflow = {
   /** Completed Material / MI task in the shared Converting preparation plan. */
   materialReady?: boolean;
   materialForwarded?: Partial<Record<StandaloneRequirementKind, boolean>>;
-  preparationType: PreparationType;
+  preparationType: PreparationType | null;
   convertingRoute: ConvertingRoute | null;
   /** New independent selections; existing `productionOrder` remains a display adapter. */
   preparationOrders?: PreparationOrderKind[];
@@ -425,6 +428,8 @@ export type ProjectWorkflow = {
   currentProcess: string;
   currentStatus: ProjectCurrentStatus;
   drawingLink: string | null;
+  drawingAssetId?: string | null;
+  drawingAvailable?: boolean;
   drawingNetworkPath?: string;
   drawingFileName?: string;
   designDecision: DesignDecision | null;
@@ -478,11 +483,11 @@ export type WorkflowStage =
   | "completed";
 
 export type SampleAttachmentInput = { name: string; size: number; mimeType: string; base64: string };
-export type SampleAttachment = SampleAttachmentInput & { uploadedAt: string; uploadedBy: string };
+export type SampleAttachment = Omit<SampleAttachmentInput, "base64"> & { base64?: string; uploadedAt: string; uploadedBy: string; projectId?: string; sampleFileId?: number };
 
 export type FaReturnStatus = "Pending" | "Returned" | "Not return";
-export type FaAttachment = Omit<SampleAttachmentInput, "base64"> & { id: string };
-export type FaAttachmentInput = SampleAttachmentInput & { id: string };
+export type FaAttachment = Omit<SampleAttachmentInput, "base64"> & { id: string; assetId?: string };
+export type FaAttachmentInput = SampleAttachmentInput & { id: string; assetId?: string };
 export type FaReportValues = {
   iibPartCode: string;
   numberFa: string;
@@ -506,6 +511,8 @@ export type FaReportRecord = FaReportValues & {
 export type OffsetPrintingStatuses = { printing: "Waiting" | "Done"; glue: "Waiting" | "Done"; finishing: "Waiting" | "Done"; diecut: "Waiting" | "Done" };
 
 export type Order = {
+  /** Backend concurrency token; absent on legacy browser records. */
+  lockVersion?: number;
   faReport?: FaReportRecord;
   finishing?: { faCompleted: boolean; sampleSubmitted: boolean; faUpdateOnly?: boolean };
   offsetPrinting?: { statuses: OffsetPrintingStatuses; notes: string; recordedAt: string; updatedBy: string };

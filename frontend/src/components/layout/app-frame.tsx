@@ -2,10 +2,12 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { useAuth } from "@/components/auth/auth-provider";
-import { canAccessPath } from "@/lib/auth";
+import { useAuth } from "@/context/auth-provider";
+import { canAccessPath } from "@/lib/auth/auth";
 import { Header } from "@/components/layout/header";
 import { Sidebar } from "@/components/layout/sidebar";
+import { ChangePasswordModal } from "@/components/auth/change-password-modal";
+import { DrawingRequiredAlert } from "@/components/shared/workflow/modals/drawing-required-alert";
 
 export type AppFrameProps = {
   children: ReactNode;
@@ -41,13 +43,12 @@ export default function AppFrame({ children, onLogout }: AppFrameProps) {
     return () => mediaQuery.removeEventListener("change", updateViewport);
   }, []);
 
-  const handleLogout = () => {
-    logout();
-    setMobileSidebarOpen(false);
-
-    if (onLogout) {
-      onLogout();
-    }
+  const handleLogout = async () => {
+    try {
+      await logout();
+      setMobileSidebarOpen(false);
+      onLogout?.();
+    } catch { window.alert("Logout failed. Please try again."); }
   };
 
   if (pathname === "/" || pathname === "/login") {
@@ -70,8 +71,10 @@ export default function AppFrame({ children, onLogout }: AppFrameProps) {
           onToggleDesktopSidebar={() => setDesktopSidebarCollapsed((current) => !current)}
           desktopSidebarCollapsed={desktopSidebarCollapsed}
         />
-        <main>{children}</main>
+        <main>{user.mustChangePassword ? <p role="status">Ganti password awal untuk melanjutkan.</p> : children}</main>
       </div>
+      {user.mustChangePassword ? <ChangePasswordModal required onClose={() => {}} onLogout={handleLogout} /> : null}
+      {!user.mustChangePassword ? <DrawingRequiredAlert /> : null}
     </div>
   );
 }

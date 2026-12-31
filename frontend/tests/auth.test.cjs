@@ -14,8 +14,8 @@ function load(relativePath) {
   return loaded.exports;
 }
 const { demoUsers } = load("data/users.ts");
-const { authenticateUser, canAccessPath, workflowRoleForUser } = load("lib/auth.ts");
-const { closingNavigationItems, getNavigationItem, isNavigationItemActive } = load("lib/navigation.ts");
+const { authenticateUser, canAccessPath, workflowRoleForUser } = load("lib/auth/auth.ts");
+const { closingNavigationItems, getNavigationItem, isNavigationItemActive } = load("lib/utils/navigation.ts");
 
 test("closing stages have separate sidebar destinations and active states", () => {
   const stages = [

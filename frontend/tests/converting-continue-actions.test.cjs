@@ -66,7 +66,7 @@ function workflowHarness() {
     return loaded.exports;
   }
 
-  const { WorkflowOrdersProvider } = load(path.resolve(sourceRoot, "components/workflow/workflow-provider.tsx"));
+  const { WorkflowOrdersProvider } = load(path.resolve(sourceRoot, "context/workflow-provider.tsx"));
   states[2] = true;
   const api = () => {
     cursor = 0;
@@ -111,8 +111,8 @@ function inputAttributes(source, label) {
 }
 
 test("Tooling Edit and Rubber Edit pass Save & Continue as a draft-mode continuation", () => {
-  const tooling = sourceFile("app/converting/components/tooling-edit-modal.tsx");
-  const rubber = sourceFile("app/converting/components/rubber-edit-modal.tsx");
+  const tooling = sourceFile("app/(workspace)/converting/components/tooling-edit-modal.tsx");
+  const rubber = sourceFile("app/(workspace)/converting/components/rubber-edit-modal.tsx");
 
   for (const [source, save] of [
     [tooling, "saveToolingRequirement"],
@@ -125,9 +125,9 @@ test("Tooling Edit and Rubber Edit pass Save & Continue as a draft-mode continua
 });
 
 test("Add Tooling and Add Rubber keep fulfilment fields optional, while Edit requires them", () => {
-  const add = sourceFile("app/converting/components/standalone-requirement-modal.tsx");
-  const toolingEdit = sourceFile("app/converting/components/tooling-edit-modal.tsx");
-  const editSources = [sourceFile("app/converting/components/rubber-edit-modal.tsx")];
+  const add = sourceFile("app/(workspace)/converting/components/standalone-requirement-modal.tsx");
+  const toolingEdit = sourceFile("app/(workspace)/converting/components/tooling-edit-modal.tsx");
+  const editSources = [sourceFile("app/(workspace)/converting/components/rubber-edit-modal.tsx")];
   const addFields = ["Received Date", "Supplier / Vendor", "Invoice Number", "Price"];
   const editFields = addFields.map((label) => `${label} {status !== "ready" ? "*" : ""}`);
 
@@ -150,8 +150,8 @@ test("Add Tooling and Add Rubber keep fulfilment fields optional, while Edit req
 });
 
 test("Add Tooling and Rubber share confirmation and validate again before saving", () => {
-  const source = sourceFile("app/converting/components/standalone-requirement-modal.tsx");
-  const save = sourceFile("app/converting/components/requirement-save.tsx");
+  const source = sourceFile("app/(workspace)/converting/components/standalone-requirement-modal.tsx");
+  const save = sourceFile("app/(workspace)/converting/components/requirement-save.tsx");
   assert.match(source, /validateConvertingRequirement\(requirement, complete, kind\)/);
   assert.match(save, /validate\(complete\) \|\| persist\(complete\)/);
   assert.match(save, /confirmLabel="Continue"/);

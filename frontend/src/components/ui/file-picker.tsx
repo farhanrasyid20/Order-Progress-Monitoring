@@ -1,7 +1,7 @@
 "use client";
 
-import { useId } from "react";
-import { Icon } from "./icon";
+import { AttachmentDropzone, AttachmentRow } from "./attachment-group";
+import { openAttachmentBlob } from "@/lib/api/attachment-preview";
 
 export function FilePicker({ label, hint, file, disabled = false, onChange }: {
   label: string;
@@ -10,18 +10,10 @@ export function FilePicker({ label, hint, file, disabled = false, onChange }: {
   disabled?: boolean;
   onChange: (file: File | null) => void;
 }) {
-  const inputId = useId();
-  const hintId = `${inputId}-hint`;
-  return <label className="modal-field" htmlFor={inputId}>
-    <span>{label}</span>
-    <span className={`project-file-picker${disabled ? " is-disabled" : ""}`}>
-      <input id={inputId} type="file" disabled={disabled} aria-describedby={hint ? hintId : undefined}
-        onChange={(event) => onChange(event.target.files?.[0] ?? null)} />
-      <span className="project-file-button" aria-hidden="true"><Icon name="file" size={15} />Select file</span>
-      <span className={`project-file-name${file ? " is-selected" : ""}`} title={file?.name} aria-hidden="true">
-        {file?.name ?? "No file selected"}
-      </span>
-    </span>
-    {hint ? <small className="file-picker-hint" id={hintId}>{hint}</small> : null}
-  </label>;
+  return <div className="attachment-group">
+    <AttachmentDropzone label={label} hint={hint} disabled={disabled} onSelect={(files) => onChange(files[0] ?? null)} />
+    {file ? <AttachmentRow item={{ id: file.name, name: file.name, size: file.size, mimeType: file.type, status: "Ready to upload" }}
+      disabled={disabled} onPreview={() => { void openAttachmentBlob(file, file.name).catch(() => {}); }}
+      onReplace={(next) => onChange(next)} onRemove={() => onChange(null)} /> : null}
+  </div>;
 }
