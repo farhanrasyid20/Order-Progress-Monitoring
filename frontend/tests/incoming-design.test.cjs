@@ -319,6 +319,44 @@ test("Incoming Design uses the newest non-empty Sample Progress production note"
   assert.match(css, /\.incoming-production-note\s*\{[^}]*overflow:\s*hidden[^}]*text-overflow:\s*ellipsis[^}]*white-space:\s*nowrap[^}]*\}/s);
 });
 
+test("Incoming Design places one PartNo after Sample Number and shows a fallback for old projects", () => {
+  const { IncomingOrdersTable } = load(path.resolve(sourceRoot, "app/(workspace)/orders/components/incoming-orders-table.tsx"));
+  const current = { ...makeOrder(), mainData: { partNo: "00042" } };
+  const legacy = { ...makeOrder(), id: "legacy", no: "PSR#OLD", mainData: {} };
+  const markup = renderToStaticMarkup(React.createElement(IncomingOrdersTable, {
+    orders: [current, legacy], onShowDetails: () => {},
+  }));
+  assert.match(markup, /<th>Sample Number<\/th><th>PartNo<\/th><th>Production \/ Design<\/th>/);
+  assert.equal((markup.match(/<th>PartNo<\/th>/g) ?? []).length, 1);
+  assert.match(markup, /<strong class="order-number">PSR#NOTE<\/strong><\/td><td>00042<\/td>/);
+  assert.match(markup, /<strong class="order-number">PSR#OLD<\/strong><\/td><td>-<\/td>/);
+  assert.match(sourceFile("app/(workspace)/orders/components/orders-view.tsx"), /order\.mainData\.partNo/);
+});
+
+test("Version Up uses its own initial status and keeps later workflow status", () => {
+  const { IncomingOrdersTable } = load(path.resolve(sourceRoot, "app/(workspace)/orders/components/incoming-orders-table.tsx"));
+  const base = makeOrder();
+  const version = { ...base, id: "version-status", stage: "order",
+    lineage: { entryType: "version_up", rootProjectNo: "2612006", sourceProjectNo: "2612006", versionNumber: 1 },
+    workflow: { ...base.workflow, currentStatus: "new" } };
+  const next = { ...version, id: "version-next", stage: "design-progress", process: "Progress Drawing", status: "In Progress" };
+  const markup = renderToStaticMarkup(React.createElement(IncomingOrdersTable, { orders: [version, next], onShowDetails() {} }));
+  assert.match(markup, /<strong>Version Up<\/strong>/);
+  assert.match(markup, /<strong>Progress Drawing<\/strong>/);
+  assert.doesNotMatch(markup, /New Project \/ Version Up/);
+});
+
+test("existing Add Project PartNo field is required for New Project only", () => {
+  const config = load(path.resolve(sourceRoot, "app/(workspace)/orders/components/project-form-config.ts"));
+  const draft = config.createEmptyProjectFormDraft();
+  const fields = config.getProjectFormConfig(draft, []).flatMap((section) => section.fields);
+  const partNo = fields.find((field) => field.key === "partNo");
+  assert.ok(partNo);
+  assert.equal(fields.filter((field) => field.key === "partNo").length, 1);
+  assert.equal(config.isFieldRequired(partNo, draft), true);
+  assert.equal(config.isFieldRequired(partNo, { ...draft, entryType: "version_up" }), false);
+});
+
 test("Offset queue status displays only its stored handoff remark", () => {
   const { OrderTable } = load(path.resolve(sourceRoot, "components/shared/workflow/tables/order-table.tsx"));
   const { ProjectHistoryModal } = load(path.resolve(sourceRoot, "components/shared/workflow/modals/project-history-modal.tsx"));

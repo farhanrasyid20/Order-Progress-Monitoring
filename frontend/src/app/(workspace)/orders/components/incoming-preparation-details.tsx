@@ -141,6 +141,7 @@ export function IncomingPreparationDetails({ order, onCancel, onUpdatePreparatio
   const requirementFor = (kind: PreparationOrderKind) => kind === "tooling" ? draft.toolingRequirement : draft.rubberRequirement;
   const savedDraft = draftFromOrder(order);
   const hasChanges = draft.route !== savedDraft.route ||
+    (isPreparationOrder(order) && order.lineage.entryType === "version_up" && draft.route === "by_production") ||
     (isPreparationOrder(order) && draft.route === "by_production" && !order.workflow.materialRequested) ||
     draft.offsetNextPreparation !== savedDraft.offsetNextPreparation ||
     draft.materialRequested !== savedDraft.materialRequested ||
@@ -159,16 +160,17 @@ export function IncomingPreparationDetails({ order, onCancel, onUpdatePreparatio
     const requirement = requirementFor(kind);
     return requirement?.status !== "ready" && (!requirement?.orderDate || !requirement.expectedDate);
   });
+  const versionProductionNeedsDates = order.lineage.entryType === "version_up" && draft.route === "by_production" && missingRequirementDetails.length > 0;
   const canAddPreparationOrder = false;
   const isActiveOffset = isOffset && isActiveProject(order) && order.workflow.currentStatus !== "completed";
   const canCancel = canCancelProject(order);
   const canUpdatePreparation = !isCancelled && isPreparation &&
-    (isOffset ? isActiveOffset : !hasIncompleteRow && hasChanges);
+    (isOffset ? isActiveOffset : !hasIncompleteRow && !versionProductionNeedsDates && hasChanges);
   const updateTitle = isCancelled ? "This project has already been cancelled"
     : !isPreparation ? "Only new incoming projects can update their preparation plan"
     : isOffset ? (isActiveOffset ? "Send this project to Prepress" : "This project has already been completed")
     : hasIncompleteRow ? "Complete any empty preparation-order row first"
-    : missingRequirementDetails.length && draft.route !== "by_production" ? `Complete Order Date and Expected Arrival Date for ${missingRequirementDetails.map(kindLabel).join(" and ")}`
+    : missingRequirementDetails.length && (draft.route !== "by_production" || versionProductionNeedsDates) ? `Complete Order Date and Expected Arrival Date for ${missingRequirementDetails.map(kindLabel).join(" and ")}`
     : !hasChanges ? "Make changes before updating"
     : "Save the preparation plan and move the project to Progress Drawing";
   const networkPath = drawingNetworkPath(order);

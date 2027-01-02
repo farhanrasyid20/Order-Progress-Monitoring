@@ -16,7 +16,7 @@ class MySqlPhase8ClosingTest extends TestCase {
             $admin = User::create(['id' => 'phase8-e2e-admin', 'name' => 'Admin', 'email' => 'phase8-e2e@example.test', 'role' => 'Superadmin', 'status' => 'Active']);
             $this->actingAs($admin, 'sanctum');
             $project = $this->postJson('/api/v1/projects', ['entryType' => 'new', 'preparationType' => 'converting', 'convertingRoute' => 'by_design',
-                'mainData' => ['custName' => 'E2E Customer', 'component' => 'E2E Box']])->assertCreated()->json('data.project');
+                'mainData' => ['custName' => 'E2E Customer', 'partNo' => 'PN-E2E', 'component' => 'E2E Box']])->assertCreated()->json('data.project');
             $id = $project['id'];
             $project = $this->postJson("/api/v1/projects/$id/actions", ['action' => 'preparation', 'lockVersion' => 0,
                 'values' => ['route' => 'by_design', 'materialRequested' => true]])->assertOk()->json('data.project');
@@ -61,7 +61,7 @@ class MySqlPhase8ClosingTest extends TestCase {
             $qc = User::create(['id' => 'phase8-mysql-qc', 'name' => 'QC', 'email' => 'phase8-qc@example.test', 'role' => 'QC', 'status' => 'Active']);
             $this->actingAs($designer, 'web');
             $project = $this->postJson('/api/v1/projects', ['entryType' => 'new', 'preparationType' => 'offset',
-                'mainData' => ['custName' => 'Closing Probe', 'boardQua' => 'Board']])->assertCreated()->json('data.project');
+                'mainData' => ['custName' => 'Closing Probe', 'partNo' => 'PN-CLOSING', 'boardQua' => 'Board']])->assertCreated()->json('data.project');
             $id = $project['id'];
             $project = $this->postJson("/api/v1/projects/$id/actions", ['action' => 'offset_plan_submit', 'lockVersion' => 0,
                 'values' => ['rows' => [], 'remark' => 'Material only']])->assertOk()->json('data.project');

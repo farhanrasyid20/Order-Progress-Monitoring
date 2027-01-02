@@ -10,7 +10,7 @@ class ProjectServiceTest extends TestCase {
     use RefreshDatabase;
     public function test_project_creation_keeps_one_workflow_row_and_lineage(): void {
         $actor = User::create(['id' => 'designer-1', 'name' => 'Designer', 'email' => 'designer@example.test', 'role' => 'Designer', 'status' => 'Active']);
-        $input = ['entryType' => 'new', 'previousProjectCode' => '', 'preparationType' => 'converting', 'convertingRoute' => 'by_design', 'pic' => 'A', 'projectDate' => '2026-12-27', 'deadline' => '2027-01-02', 'drawingLink' => '', 'mainData' => ['custName' => 'Customer', 'component' => 'Box', 'remark' => 'Note']];
+        $input = ['entryType' => 'new', 'previousProjectCode' => '', 'preparationType' => 'converting', 'convertingRoute' => 'by_design', 'pic' => 'A', 'projectDate' => '2026-12-27', 'deadline' => '2027-01-02', 'drawingLink' => '', 'mainData' => ['custName' => 'Customer', 'partNo' => 'PN-CUSTOMER', 'component' => 'Box', 'remark' => 'Note']];
         $service = app(ProjectService::class);
         $first = $service->create($input, $actor);
         $this->assertSame('new', $first->entry_type);

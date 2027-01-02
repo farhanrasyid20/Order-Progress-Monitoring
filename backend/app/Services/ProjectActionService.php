@@ -66,7 +66,8 @@ class ProjectActionService {
             $project->save();
             foreach ($events as $event) $project->history()->create([
                 'process' => $event[0], 'status' => $event[1], 'stage' => $event[4],
-                'occurred_at' => now(), 'actor_user_id' => $actor->id, 'actor_name' => $actor->name,
+                'occurred_at' => now(), 'actor_user_id' => ($event[7] ?? null) === 'System' ? null : $actor->id,
+                'actor_name' => $event[7] ?? $actor->name,
                 'change_summary' => $event[2], 'remark' => $event[3],
                 'pic' => $event[5] ?? null, 'deadline' => $event[6] ?? null,
             ]);
@@ -116,6 +117,8 @@ class ProjectActionService {
         $this->requireStage($project, ['order']);
         $route = $values['route'] ?? null;
         if (! in_array($route, ['by_design', 'by_production', 'offset'], true)) throw ValidationException::withMessages(['route' => ['Invalid preparation route.']]);
+        if ($project->entry_type === 'version_up' && $route !== ($project->workflow->preparation_type === 'offset' ? 'offset' : $project->workflow->converting_route))
+            throw ValidationException::withMessages(['route' => ['Version Up must keep its reference preparation route.']]);
         if ($route === 'offset' && ($values['offsetNextPreparation'] ?? null) !== 'prepress') throw ValidationException::withMessages(['offsetNextPreparation' => ['Prepress is required.']]);
         $rules = app(IncomingPreparationRules::class);
         if (! $rules->complete($values)) throw ValidationException::withMessages(['route' => ['Preparation is incomplete.']]);
@@ -139,11 +142,12 @@ class ProjectActionService {
             ...$values, 'preparationOrders' => $selected, 'materialRequested' => $route !== 'offset',
         ]), trim($values['remark'] ?? ''), null]];
         foreach ($selected as $kind) {
-            DB::table('project_preparation_selections')->insert(['project_id' => $project->id, 'kind' => $kind, 'selected_at' => now()]);
+            DB::table('project_preparation_selections')->insertOrIgnore(['project_id' => $project->id, 'kind' => $kind, 'selected_at' => now()]);
             $detail = $values[$kind.'Requirement'] ?? null;
             if ($detail === null) continue;
             $detail = app(ConvertingRequirementRules::class)->validate($detail, false, $kind);
-            DB::table('requirements')->insert([
+            $record = DB::table('requirements')->where('project_id', $project->id)->where('kind', $kind)->where('sequence', 1)->first();
+            $data = [
                 'project_id' => $project->id, 'kind' => $kind, 'sequence' => 1, 'continued' => false,
                 'requirement_type' => $detail['requirementType'], 'status' => $detail['status'],
                 'requested_by' => $detail['requestedBy'], 'supplier' => $detail['supplier'] ?? '',
@@ -151,7 +155,12 @@ class ProjectActionService {
                 'arrival_date' => ($detail['arrivalDate'] ?? '') ?: null, 'invoice_number' => $detail['invoiceNumber'] ?? '',
                 'price_text' => $detail['price'] ?? '', 'remark' => $detail['remark'] ?? '',
                 'created_at' => now(), 'updated_at' => now(),
-            ]);
+            ];
+            if ($record) {
+                unset($data['created_at']);
+                DB::table('requirements')->where('id', $record->id)->update($data);
+            }
+            else DB::table('requirements')->insert($data);
             $events[] = [$kind.'_requirement', $detail['status'], ucfirst($kind).' requirement added from Incoming Design.', $detail['remark'] ?? '', null];
         }
         $this->transition($project, $route === 'offset' ? 'offset-prepress' : 'design-progress');
@@ -450,6 +459,13 @@ class ProjectActionService {
         if ($draftAction && ($project->workflow->current_status !== 'draft' || $project->workflow->stage !== 'order'))
             throw ValidationException::withMessages(['stage' => ['This project is not an import Draft.']]);
         $type = $values['preparationType'] ?? $project->workflow->preparation_type;
+        if ($draftAction && $project->entry_type === 'version_up') {
+            $reference = app(VersionUpReference::class)->resolve($project->source_project_no);
+            app(VersionUpReference::class)->validateInput($reference, [
+                'mainData' => $values['mainData'], 'preparationType' => $type,
+                'convertingRoute' => $values['convertingRoute'] ?? '',
+            ]);
+        }
         if (! in_array($type, $draftAction === 'save' ? [null, '', 'converting','offset'] : ['converting','offset'], true))
             throw ValidationException::withMessages(['preparationType' => ['Select a valid preparation type before activation.']]);
         if ($draftAction === 'activate' && $type === 'converting' && ! in_array($values['convertingRoute'] ?? null, ['by_design','by_production'], true))
@@ -459,9 +475,13 @@ class ProjectActionService {
         if ($project->workflow->stage !== 'order' && $type !== $project->workflow->preparation_type && ($type === 'offset' || $project->workflow->preparation_type === 'offset')) throw ValidationException::withMessages(['preparationType' => ['The preparation type cannot be changed after the project has entered its workflow.']]);
         $main = app(ProjectService::class)->normalizeMainData($values['mainData'], $project->project_no);
         if ($draftAction) {
-            foreach (['mcNo','custName','component'] as $key) if (! is_string($values['mainData'][$key] ?? null) || trim($values['mainData'][$key]) === '')
-                throw ValidationException::withMessages(['mainData.'.$key => ["$key is required for an imported Draft."]]);
+            $required = $project->workflow->current_process === 'manual_project_draft' ? ['custName', 'component'] : ['mcNo', 'custName', 'component'];
+            foreach ($required as $key) if (! is_string($values['mainData'][$key] ?? null) || trim($values['mainData'][$key]) === '')
+                throw ValidationException::withMessages(['mainData.'.$key => ["$key is required for this Draft."]]);
         }
+        if ($draftAction && $project->entry_type === 'new' && ($draftAction === 'activate' ||
+            is_string($values['mainData']['partNo'] ?? null) && trim($values['mainData']['partNo']) !== ''))
+            app(NewProjectIdentity::class)->assertAvailable($values['mainData'], $project->id);
         if ($type) app(ProjectService::class)->validateFormMainData($values['mainData'], $type);
         if ($project->workflow->preparation_type === 'offset') {
             $old = $project->mainData->getAttributes();
@@ -489,16 +509,8 @@ class ProjectActionService {
         $project->workflow->converting_route = $type === 'converting' ? (($values['convertingRoute'] ?? '') ?: null) : null;
         if ($draftAction === 'activate') {
             $workflow = $project->workflow;
-            $offset = $type === 'offset';
-            $workflow->stage = $offset ? 'offset-prepress' : 'order';
-            $workflow->current_stage = $offset ? 'preparation' : 'order';
-            $workflow->current_process = $offset ? 'Prepress' : 'new_project';
-            $workflow->current_status = $offset ? 'waiting' : 'new';
-            $workflow->progress = $offset ? 62 : 0;
-            $workflow->display_process = $offset ? 'Prepress' : 'New Project';
-            $workflow->display_status = $offset ? 'Waiting for Prepress' : 'New';
-            $workflow->display_tone = 'info';
-            $workflow->display_progress = $workflow->progress;
+            $workflow->fill(app(ProjectService::class)->initialWorkflowState($type, $project->version_number));
+            if ($project->entry_type === 'version_up') app(ProjectService::class)->seedVersionUpProduction($project, $reference);
         }
         if (isset($values['drawingLink']) && trim($values['drawingLink']) !== '') {
             $link = trim($values['drawingLink']);
@@ -506,9 +518,13 @@ class ProjectActionService {
             if ($project->workflow->drawing_asset_id && $link !== $privateLink) $project->workflow->drawing_asset_id = null;
             $project->workflow->drawing_link = $link;
         }
-        return [[ $draftAction === 'activate' ? 'draft_activated' : ($draftAction === 'save' ? 'draft_saved' : 'project_updated'),
+        $events = [[ $draftAction === 'activate' ? 'draft_activated' : ($draftAction === 'save' ? 'draft_saved' : 'project_updated'),
             $draftAction === 'activate' ? 'activated' : ($draftAction === 'save' ? 'draft' : 'updated'),
-            $draftAction === 'activate' ? 'Import Draft activated.' : ($draftAction === 'save' ? 'Import Draft saved.' : (($values['source'] ?? '') === 'offset-prepress' ? 'Project data edited from Offset Prepress details.' : 'Project data edited from Incoming Design details.')),
+            $draftAction === 'activate' ? 'Project Draft activated.' : ($draftAction === 'save' ? 'Project Draft saved.' : (($values['source'] ?? '') === 'offset-prepress' ? 'Project data edited from Offset Prepress details.' : 'Project data edited from Incoming Design details.')),
             trim($main['remark'] ?? ''), null]];
+        if ($draftAction === 'activate' && $type === 'offset') $events[] = [
+            'Prepress', 'Waiting for Prepress', ProjectService::PREPRESS_HANDOFF_SUMMARY, '', null, null, null, 'System',
+        ];
+        return $events;
     }
 }

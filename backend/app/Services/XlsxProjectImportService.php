@@ -15,7 +15,7 @@ class XlsxProjectImportService {
 
     public function fields(): array {
         $fixed = [
-            'mcNo' => 'MC No', 'custName' => 'Customer Name', 'component' => 'Component',
+            'mcNo' => 'MC No', 'custName' => 'Customer Name', 'partNo' => 'PartNo', 'component' => 'Component',
             'entryType' => 'Project Type', 'previousProjectCode' => 'Previous Sample Number',
             'preparationType' => 'Preparation Type', 'convertingRoute' => 'Converting Method',
             'pic' => 'Designer', 'projectDate' => 'Project Date', 'deadline' => 'Deadline',
@@ -39,7 +39,7 @@ class XlsxProjectImportService {
             'emboss' => ['Yes','No'], 'deboss' => ['Yes','No'], 'hotprint' => ['Yes','No'], 'spotUv' => ['Yes','No'],
         ];
         $choices['singDoub'] = DB::table('board_types')->where('status', 'Active')->orderBy('name')->pluck('name')->all();
-        return ['fields' => $this->fields(), 'required' => ['mcNo','custName','component'],
+        return ['fields' => $this->fields(), 'required' => ['mcNo','custName','partNo','component'],
             'choices' => $choices, 'maxRows' => self::MAX_ROWS, 'maxBytes' => self::MAX_BYTES];
     }
 
@@ -125,18 +125,21 @@ class XlsxProjectImportService {
             $this->invalid('Template headers do not match the current Import Projects template.');
         $sheetHash = hash_file('sha256', $file->getRealPath());
         $schema = $this->schema();
-        $seen = []; $result = [];
+        $seen = []; $seenBusiness = []; $result = [];
+        $identity = app(NewProjectIdentity::class);
+        $existingBusiness = $identity->existingKeys();
         foreach ($rows as $number => $cells) {
             if ($number === 1 || ! count(array_filter($cells, fn ($value) => trim($value) !== ''))) continue;
             $values = [];
-            foreach (array_keys($fields) as $index => $key) $values[$key] = trim($cells[$index] ?? '');
+            foreach (array_keys($fields) as $index => $key)
+                $values[$key] = in_array($key, ['custName','partNo'], true) ? ($cells[$index] ?? '') : trim($cells[$index] ?? '');
             $errors = [];
             $maxLength = ['previousProjectCode' => 128, 'pic' => 160, 'remark' => 10000];
             foreach ($values as $key => $value) {
                 if (mb_strlen($value) > ($maxLength[$key] ?? 255)) $errors[] = "$fields[$key] exceeds its length limit.";
-                if ($value !== '' && preg_match('/^[=+@-]/', $value)) $errors[] = "$fields[$key] contains unsafe spreadsheet content.";
+                if ($value !== '' && preg_match('/^[=+@-]/', ltrim($value))) $errors[] = "$fields[$key] contains unsafe spreadsheet content.";
             }
-            foreach ($schema['required'] as $key) if ($values[$key] === '') $errors[] = "$fields[$key] is required.";
+            foreach ($schema['required'] as $key) if (trim($values[$key]) === '') $errors[] = "$fields[$key] is required.";
             foreach (['projectDate','deadline'] as $key) if ($values[$key] !== '') {
                 $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $values[$key]);
                 if (! $date || $date->format('Y-m-d') !== $values[$key]) $errors[] = "$fields[$key] must use YYYY-MM-DD.";
@@ -150,12 +153,36 @@ class XlsxProjectImportService {
             $signature = hash('sha256', json_encode($values, JSON_UNESCAPED_UNICODE));
             if (isset($seen[$signature])) $errors[] = 'Duplicate of Excel row '.$seen[$signature].'.';
             else $seen[$signature] = $number;
+            $linkedVersion = false;
+            if ($values['entryType'] === 'version_up' && $values['previousProjectCode'] !== '') {
+                try {
+                    $source = app(VersionUpReference::class)->resolve($values['previousProjectCode']);
+                    app(VersionUpReference::class)->validateInput($source, [
+                        'mainData' => $values, 'preparationType' => $values['preparationType'], 'convertingRoute' => $values['convertingRoute'],
+                    ]);
+                    $linkedVersion = true;
+                } catch (ValidationException $error) { $errors[] = 'Version Up reference or route is invalid.'; }
+            }
+            $businessKey = ! $linkedVersion
+                ? $identity->key($values['custName'], $values['partNo']) : null;
+            $businessDuplicate = false;
+            if ($businessKey !== null) {
+                if (isset($seenBusiness[$businessKey])) {
+                    $errors[] = 'Customer Name and PartNo duplicate Excel row '.$seenBusiness[$businessKey].'.';
+                    $businessDuplicate = true;
+                } elseif (isset($existingBusiness[$businessKey])) {
+                    $errors[] = 'Customer Name and PartNo already exist in the database.';
+                    $businessDuplicate = true;
+                }
+                $seenBusiness[$businessKey] ??= $number;
+            }
             $key = $this->rowKey($actor, $sheetHash, $number);
             $prior = DB::table('audit_events')->where('idempotency_key', $key)->first();
-            $status = $prior || isset($seen[$signature]) && $seen[$signature] !== $number ? 'duplicate' : ($errors ? 'invalid' : 'valid');
+            $status = trim($values['partNo']) === '' ? 'invalid' :
+                ($prior || $businessDuplicate || isset($seen[$signature]) && $seen[$signature] !== $number ? 'duplicate' : ($errors ? 'invalid' : 'valid'));
             if ($prior) $errors[] = 'This Excel row was already imported.';
             $priorResult = $prior ? json_decode($prior->idempotency_result_json ?? 'null', true) : null;
-            $result[] = ['row' => $number, 'mcNo' => $values['mcNo'], 'customer' => $values['custName'],
+            $result[] = ['row' => $number, 'mcNo' => $values['mcNo'], 'customer' => $values['custName'], 'partNo' => $values['partNo'],
                 'component' => $values['component'], 'preparationType' => $values['preparationType'], 'convertingRoute' => $values['convertingRoute'],
                 'status' => $status, 'errors' => $errors, 'values' => $values,
                 'existingProjectId' => $priorResult['projectId'] ?? null];
@@ -179,7 +206,8 @@ class XlsxProjectImportService {
         foreach ($selected as $number) if (! is_int($number) || ! in_array($byNumber[$number]['status'] ?? null, ['valid','duplicate'], true) ||
             ($byNumber[$number]['status'] ?? null) === 'duplicate' && ! ($byNumber[$number]['existingProjectId'] ?? null))
             throw ValidationException::withMessages(['rows' => ['An invalid or duplicate Excel row was selected. Refresh preview.']]);
-        try { return DB::transaction(function () use ($preview, $byNumber, $selected, $actor, $audit) {
+        sort($selected, SORT_NUMERIC);
+        try { return app(NewProjectIdentity::class)->runLocked(fn () => DB::transaction(function () use ($preview, $byNumber, $selected, $actor, $audit) {
             $created = [];
             foreach ($selected as $number) {
                 $row = $byNumber[$number];
@@ -198,6 +226,7 @@ class XlsxProjectImportService {
                     'preparationType' => $values['preparationType'], 'convertingRoute' => $values['convertingRoute'],
                     'pic' => $values['pic'] ?: $actor->name, 'projectDate' => $values['projectDate'],
                     'deadline' => $values['deadline'], 'drawingLink' => '', 'mainData' => $main];
+                if ($input['entryType'] === 'new') app(NewProjectIdentity::class)->assertAvailable($main);
                 $project = app(ProjectService::class)->createImportedDraft($input, $actor);
                 $audit->write($actor, 'project', $project->id, 'bulk_import_created', ['excel_row' => $number], $project->id);
                 DB::table('audit_events')->insert(['entity_type' => 'bulk_import_row', 'entity_id' => $project->id,
@@ -208,7 +237,7 @@ class XlsxProjectImportService {
                 $created[] = ['row' => $number, 'projectId' => $project->id, 'sampleNumber' => $project->project_no];
             }
             return ['created' => $created, 'count' => count(array_filter($created, fn ($item) => ! ($item['alreadyImported'] ?? false)))];
-        }); }
+        })); }
         catch (\Illuminate\Database\UniqueConstraintViolationException $error) {
             if ($retried) throw $error;
             return $this->import($file, $actor, $selected, $audit, true);

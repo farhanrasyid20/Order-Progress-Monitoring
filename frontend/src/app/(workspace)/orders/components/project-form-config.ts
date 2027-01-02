@@ -129,7 +129,7 @@ export const projectFormConfig: readonly ProjectFormSection[] = [
         placeholder: "Enter customer name",
         required: true,
       },
-      { key: "partNo", source: "mainData", label: "PartNo", type: "text" },
+      { key: "partNo", source: "mainData", label: "PartNo", type: "text", required: (draft) => draft.entryType === "new" },
       { key: "partNo2", source: "mainData", label: "PartNo2", type: "text" },
       { key: "set", source: "mainData", label: "Set", type: "text" },
       { key: "sub", source: "mainData", label: "Sub", type: "text" },

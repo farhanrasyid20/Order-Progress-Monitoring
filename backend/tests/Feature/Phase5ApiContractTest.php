@@ -22,7 +22,7 @@ class Phase5ApiContractTest extends TestCase {
     public function test_project_api_authorization_version_and_server_display(): void {
         $designer = $this->user('Designer');
         $intern = $this->user('Intern');
-        $input = ['entryType' => 'new', 'preparationType' => 'converting', 'convertingRoute' => 'by_design', 'mainData' => ['custName' => 'Acme', 'component' => 'Carton']];
+        $input = ['entryType' => 'new', 'preparationType' => 'converting', 'convertingRoute' => 'by_design', 'mainData' => ['custName' => 'Acme', 'partNo' => 'PN-ACME', 'component' => 'Carton']];
         $this->loginAs($designer);
         $project = $this->postJson('/api/v1/projects', $input)->assertCreated()->json('data.project');
         $this->assertSame('order', $project['stage']);
@@ -44,7 +44,7 @@ class Phase5ApiContractTest extends TestCase {
         $designer = $this->user('Designer');
         $admin = $this->user('Superadmin');
         $this->loginAs($designer);
-        $project = $this->postJson('/api/v1/projects', ['entryType' => 'new', 'preparationType' => 'converting', 'convertingRoute' => 'by_design', 'mainData' => ['custName' => 'Acme', 'component' => 'Carton']])->assertCreated()->json('data.project');
+        $project = $this->postJson('/api/v1/projects', ['entryType' => 'new', 'preparationType' => 'converting', 'convertingRoute' => 'by_design', 'mainData' => ['custName' => 'Acme', 'partNo' => 'PN-ACME', 'component' => 'Carton']])->assertCreated()->json('data.project');
         $values = ['incomingDesignId' => $project['id'], 'dateFound' => '2026-12-27', 'errorDescription' => 'Mismatch', 'preparedBy' => 'Designer', 'foundBy' => 'QC', 'action' => 'Correct', 'status' => 'Open'];
         $this->postJson('/api/v1/issues', $values)->assertForbidden();
         $this->loginAs($admin);
@@ -62,7 +62,7 @@ class Phase5ApiContractTest extends TestCase {
         $qc = $this->user('QC');
         $this->loginAs($designer);
         $created = $this->post('/api/v1/projects', [
-            'payload' => json_encode(['entryType' => 'new', 'preparationType' => 'converting', 'convertingRoute' => 'by_design', 'mainData' => ['custName' => 'Acme', 'component' => 'Carton']]),
+            'payload' => json_encode(['entryType' => 'new', 'preparationType' => 'converting', 'convertingRoute' => 'by_design', 'mainData' => ['custName' => 'Acme', 'partNo' => 'PN-ACME', 'component' => 'Carton']]),
             'designFile' => UploadedFile::fake()->createWithContent('drawing.pdf', '%PDF-1.4 initial drawing'),
         ])->assertCreated()->json('data.project');
         $id = $created['id'];

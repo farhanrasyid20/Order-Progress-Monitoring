@@ -31,7 +31,7 @@ class ProjectPresenter {
         $selected = \Illuminate\Support\Facades\DB::table('project_preparation_selections')->where('project_id', $project->id)->pluck('kind')->all();
         if (! $project->requirement_branch && $workflow->preparation_type === 'converting' && $workflow->converting_route === 'by_production'
             && ! in_array($workflow->stage, ['sample-progress', 'quality-control', 'fa-report', 'submit-sample', 'sample-completed', 'order-production', 'completed'], true)
-            && ! in_array($workflow->current_status, ['cancelled', 'completed'], true)) {
+            && ! in_array($workflow->current_status, ['draft', 'cancelled', 'completed'], true)) {
             $selected = ['tooling', 'rubber'];
         }
         usort($selected, fn ($a, $b) => ($a === $workflow->production_order ? -1 : 1) <=> ($b === $workflow->production_order ? -1 : 1));

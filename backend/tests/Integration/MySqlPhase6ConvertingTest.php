@@ -17,7 +17,7 @@ class MySqlPhase6ConvertingTest extends TestCase {
             $actor = User::create(['id' => 'phase6-production-gate', 'name' => 'Designer', 'email' => 'phase6-production-gate@example.test', 'role' => 'Designer', 'status' => 'Active']);
             $this->actingAs($actor, 'web');
             $project = $this->postJson('/api/v1/projects', ['entryType' => 'new', 'preparationType' => 'converting', 'convertingRoute' => 'by_production',
-                'mainData' => ['custName' => 'Production Gate', 'component' => 'Box']])->assertCreated()->json('data.project');
+                'mainData' => ['custName' => 'Production Gate', 'partNo' => 'PN-PRODUCTION', 'component' => 'Box']])->assertCreated()->json('data.project');
             $id = $project['id'];
             $project = $this->postJson("/api/v1/projects/$id/actions", ['action' => 'preparation', 'lockVersion' => 0,
                 'values' => ['route' => 'by_production', 'preparationOrders' => [], 'materialRequested' => false]])->assertOk()->json('data.project');
@@ -51,7 +51,7 @@ class MySqlPhase6ConvertingTest extends TestCase {
             $admin = User::create(['id' => 'phase6-mysql-probe', 'name' => 'Probe Admin', 'email' => 'phase6-mysql-probe@example.test', 'role' => 'Superadmin', 'status' => 'Active']);
             $this->actingAs($admin, 'web');
             $project = $this->postJson('/api/v1/projects', ['entryType' => 'new', 'preparationType' => 'converting', 'convertingRoute' => 'by_design',
-                'mainData' => ['custName' => 'Probe Customer', 'component' => 'Probe Box']])->assertCreated()->json('data.project');
+                'mainData' => ['custName' => 'Probe Customer', 'partNo' => 'PN-PROBE', 'component' => 'Probe Box']])->assertCreated()->json('data.project');
             $id = $project['id'];
             $project = $this->postJson("/api/v1/projects/$id/actions", ['action' => 'preparation', 'lockVersion' => 0,
                 'values' => ['route' => 'by_design', 'materialRequested' => true]])->assertOk()->json('data.project');

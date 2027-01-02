@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\User;
 use App\Services\ProjectService;
 use App\Services\XlsxProjectImportService;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -56,10 +57,150 @@ class BulkProjectImportTest extends TestCase {
     }
     private function row(array $patch = []): array {
         $data = array_fill_keys(array_keys(app(XlsxProjectImportService::class)->fields()), '');
-        return array_values(array_replace($data, ['mcNo' => '00042', 'custName' => 'Customer A', 'component' => 'Box'], $patch));
+        $base = array_replace(['mcNo' => '00042', 'custName' => 'Customer A', 'component' => 'Box'], $patch);
+        $base['partNo'] = $patch['partNo'] ?? 'PN-'.($base['mcNo'] ?: '00042');
+        return array_values(array_replace($data, $base));
     }
     private function import(UploadedFile $file, array $rows = [2]) {
         return $this->post('/api/v1/projects/import', ['file' => $file, 'confirmed' => '1', 'rows' => $rows]);
+    }
+
+    public function test_manual_and_import_drafts_activate_to_the_same_workflow_as_direct_creation(): void {
+        $this->actingAs($this->actor(), 'web');
+        foreach ([['converting', 'by_design'], ['converting', 'by_production'], ['offset', '']] as $index => [$type, $route]) {
+            $input = fn (string $customer, string $partNo, string $mcNo) => [
+                'entryType' => 'new', 'preparationType' => $type, 'convertingRoute' => $route,
+                'mainData' => ['mcNo' => $mcNo, 'custName' => $customer, 'partNo' => $partNo, 'component' => 'Box'],
+            ];
+            $direct = $this->postJson('/api/v1/projects', $input("Direct $index", "DIRECT-$index", "1000$index"))
+                ->assertCreated()->json('data.project');
+            $manualDraft = $this->postJson('/api/v1/projects', [
+                ...$input("Manual $index", '', ''), 'saveMode' => 'draft',
+                'preparationType' => '', 'convertingRoute' => '',
+            ])->assertCreated()->json('data.project');
+            $this->assertSame($manualDraft['no'], $manualDraft['mainData']['mcNo']);
+            $imported = $this->import($this->workbook([$this->row([
+                'mcNo' => "3000$index", 'custName' => "Imported $index", 'partNo' => "IMPORTED-$index",
+                'preparationType' => $type, 'convertingRoute' => $route,
+            ])]))->assertCreated()->json('data.created.0');
+            $importDraft = $this->getJson('/api/v1/projects/'.$imported['projectId'])->assertOk()->json('data.project');
+            foreach ([$manualDraft, $importDraft] as $draft) {
+                $id = $draft['id'];
+                $this->assertSame('draft', $draft['workflow']['currentStatus']);
+                $this->assertSame('order', $draft['stage']);
+                $this->assertSame([], $draft['workflow']['preparationOrders']);
+                $this->assertSame(0, DB::table('project_preparation_selections')->where('project_id', $id)->count());
+                $this->assertSame(0, DB::table('offset_spks')->where('project_id', $id)->count());
+                $this->postJson("/api/v1/projects/$id/actions", ['action' => 'preparation', 'lockVersion' => 0,
+                    'values' => ['route' => 'by_design']])->assertStatus(422);
+                $main = $draft['mainData'];
+                $main['partNo'] = $main['partNo'] ?: "MANUAL-$index";
+                $saved = $this->postJson("/api/v1/projects/$id/actions", ['action' => 'draft_save', 'lockVersion' => 0,
+                    'values' => ['mainData' => $main, 'preparationType' => $type, 'convertingRoute' => $route]])->assertOk()->json('data.project');
+                $this->assertSame('draft', $saved['workflow']['currentStatus']);
+                $this->assertSame($type, $saved['workflow']['preparationType']);
+                $this->assertSame($route ?: null, $saved['workflow']['convertingRoute']);
+                $this->assertSame('order', $saved['stage']);
+                $this->postJson("/api/v1/projects/$id/actions", ['action' => 'draft_activate', 'lockVersion' => 0,
+                    'values' => ['mainData' => [...$main, 'partNo' => ''], 'preparationType' => $type, 'convertingRoute' => $route]])->assertStatus(409);
+                $this->postJson("/api/v1/projects/$id/actions", ['action' => 'draft_activate', 'lockVersion' => 1,
+                    'values' => ['mainData' => [...$main, 'partNo' => ''], 'preparationType' => $type, 'convertingRoute' => $route]])->assertStatus(422);
+                $this->assertDatabaseHas('project_workflows', ['project_id' => $id, 'current_status' => 'draft']);
+                $active = $this->postJson("/api/v1/projects/$id/actions", ['action' => 'draft_activate', 'lockVersion' => 1,
+                    'values' => ['mainData' => $main, 'preparationType' => $type, 'convertingRoute' => $route]])->assertOk()->json('data.project');
+                foreach (['currentStage', 'currentProcess', 'currentStatus', 'progress'] as $field)
+                    $this->assertSame($direct['workflow'][$field], $active['workflow'][$field]);
+                foreach (['process', 'status', 'stage', 'progress'] as $field) $this->assertSame($direct[$field], $active[$field]);
+                $this->assertSame($draft['id'], $active['id']);
+                $this->assertSame($draft['no'], $active['no']);
+                $this->assertSame($main['partNo'], $active['mainData']['partNo']);
+                $this->assertSame(0, DB::table('project_preparation_selections')->where('project_id', $id)->count());
+                $this->assertSame(0, DB::table('offset_spks')->where('project_id', $id)->count());
+                $this->assertSame($type === 'offset' ? 1 : 0, DB::table('process_history')->where('project_id', $id)->where('process', 'Prepress')->count());
+                $count = DB::table('process_history')->where('project_id', $id)->count();
+                $this->postJson("/api/v1/projects/$id/actions", ['action' => 'draft_activate', 'lockVersion' => 2,
+                    'values' => ['mainData' => $main, 'preparationType' => $type, 'convertingRoute' => $route]])->assertStatus(422);
+                $this->assertSame($count, DB::table('process_history')->where('project_id', $id)->count());
+                if ($type === 'converting') {
+                    $prepared = $this->postJson("/api/v1/projects/$id/actions", ['action' => 'preparation', 'lockVersion' => 2,
+                        'values' => ['route' => $route, 'materialRequested' => true,
+                            'preparationOrders' => $route === 'by_production' ? ['tooling', 'rubber'] : []]])->assertOk()->json('data.project');
+                    $this->assertSame('design-progress', $prepared['stage']);
+                    $this->assertSame($route === 'by_production' ? ['tooling', 'rubber'] : [], $prepared['workflow']['preparationOrders']);
+                    $this->assertTrue($prepared['workflow']['materialRequested']);
+                    $this->assertSame($route === 'by_production' ? 2 : 0, DB::table('project_preparation_selections')->where('project_id', $id)->count());
+                }
+            }
+        }
+    }
+
+    public function test_activation_rejects_a_part_no_taken_after_draft_creation_without_mutating_the_draft(): void {
+        $this->actingAs($this->actor(), 'web');
+        $draft = $this->postJson('/api/v1/projects', [
+            'saveMode' => 'draft', 'entryType' => 'new', 'preparationType' => '', 'convertingRoute' => '',
+            'mainData' => ['mcNo' => 'DRAFT-1', 'custName' => 'Same Customer', 'component' => 'Box'],
+        ])->assertCreated()->json('data.project');
+        $this->postJson('/api/v1/projects', [
+            'entryType' => 'new', 'preparationType' => 'converting', 'convertingRoute' => 'by_design',
+            'mainData' => ['custName' => 'Same Customer', 'partNo' => 'TAKEN', 'component' => 'Box'],
+        ])->assertCreated();
+        $id = $draft['id'];
+        $before = DB::table('process_history')->where('project_id', $id)->count();
+        $this->postJson("/api/v1/projects/$id/actions", [
+            'action' => 'draft_activate', 'lockVersion' => 0,
+            'values' => ['mainData' => ['mcNo' => 'DRAFT-1', 'custName' => ' same  customer ', 'partNo' => ' taken ', 'component' => 'Box'],
+                'preparationType' => 'converting', 'convertingRoute' => 'by_design'],
+        ])->assertStatus(422)->assertJsonStructure(['error' => ['details' => ['mainData.partNo']]]);
+        $this->assertDatabaseHas('project_workflows', ['project_id' => $id, 'current_status' => 'draft']);
+        $this->assertSame(0, DB::table('projects')->where('id', $id)->value('lock_version'));
+        $this->assertSame($before, DB::table('process_history')->where('project_id', $id)->count());
+        $this->postJson("/api/v1/projects/$id/actions", [
+            'action' => 'draft_activate', 'lockVersion' => 0,
+            'values' => ['mainData' => ['mcNo' => 'DRAFT-1', 'custName' => 'Same Customer', 'partNo' => 'AVAILABLE', 'component' => 'Box'],
+                'preparationType' => 'converting', 'convertingRoute' => 'by_design'],
+        ])->assertOk()->assertJsonPath('data.project.workflow.currentStatus', 'new');
+    }
+
+    public function test_project_list_uses_creation_time_and_creation_sequence_across_manual_and_imported_projects(): void {
+        $this->actingAs($this->actor(), 'web');
+        $manual = function (string $customer, string $partNo): array {
+            return $this->postJson('/api/v1/projects', [
+                'entryType' => 'new', 'preparationType' => 'converting', 'convertingRoute' => 'by_design',
+                'mainData' => ['custName' => $customer, 'partNo' => $partNo, 'component' => 'Box'],
+            ])->assertCreated()->json('data.project');
+        };
+        try {
+            Carbon::setTestNow('2027-01-02 09:00:00');
+            $old = $manual('Old', 'OLD');
+            Carbon::setTestNow('2027-01-02 10:00:00');
+            $first = $this->import($this->workbook([
+                $this->row(['mcNo' => '00101', 'custName' => 'Sharp']),
+                $this->row(['mcNo' => '00102', 'custName' => 'Panasonic']),
+                $this->row(['mcNo' => '00103', 'custName' => 'Epson']),
+            ]), [2, 3, 4])->assertCreated()->json('data.created');
+            $this->assertSame([2, 3, 4], array_column($first, 'row'));
+            $this->assertSame(3, count(array_unique(array_column($first, 'sampleNumber'))));
+            $this->assertSame(1, DB::table('projects')->whereIn('id', array_column($first, 'projectId'))->distinct()->count('created_at'));
+            Carbon::setTestNow('2027-01-02 11:00:00');
+            $middle = $manual('Middle', 'MIDDLE');
+            Carbon::setTestNow('2027-01-02 12:00:00');
+            $second = $this->import($this->workbook([
+                $this->row(['mcNo' => '00201', 'custName' => 'Canon']),
+                $this->row(['mcNo' => '00202', 'custName' => 'Brother']),
+            ]), [2, 3])->assertCreated()->json('data.created');
+            Carbon::setTestNow('2027-01-02 13:00:00');
+            $new = $manual('Newest', 'NEWEST');
+            Carbon::setTestNow('2027-01-02 14:00:00');
+            $this->postJson('/api/v1/projects/'.$old['id'].'/actions', [
+                'action' => 'edit', 'lockVersion' => 0,
+                'values' => ['mainData' => ['custName' => 'Old Edited', 'component' => 'Box'], 'preparationType' => 'converting'],
+            ])->assertOk();
+            $ids = array_column($this->getJson('/api/v1/projects')->assertOk()->json('data.projects'), 'id');
+            $this->assertSame([
+                $new['id'], $second[1]['projectId'], $second[0]['projectId'], $middle['id'],
+                $first[2]['projectId'], $first[1]['projectId'], $first[0]['projectId'], $old['id'],
+            ], $ids);
+        } finally { Carbon::setTestNow(); }
     }
 
     public function test_preview_is_read_only_and_import_creates_unique_drafts_without_preparation(): void {
@@ -169,6 +310,50 @@ class BulkProjectImportTest extends TestCase {
         $this->assertSame(2, DB::table('project_main_data')->where('mc_no', '00042')->count());
     }
 
+    public function test_part_no_is_required_text_and_duplicate_rows_use_customer_and_part_no(): void {
+        $this->actingAs($this->actor(), 'web');
+        $file = $this->workbook([
+            $this->row(['partNo' => '00042']),
+            $this->row(['mcNo' => '00043', 'custName' => '  customer   a ', 'partNo' => '  00042  ']),
+            $this->row(['mcNo' => '00042', 'partNo' => '00043']),
+            $this->row(['custName' => 'Customer B', 'partNo' => '00042']),
+            $this->row(['partNo' => '']),
+        ]);
+        $preview = $this->post('/api/v1/projects/import/preview', ['file' => $file])->assertOk()->json('data');
+        $this->assertContains('partNo', $this->getJson('/api/v1/projects/import/schema')->json('data.required'));
+        $this->assertSame(['valid','duplicate','valid','valid','invalid'], array_column($preview['rows'], 'status'));
+        $this->assertSame('  00042  ', $preview['rows'][1]['partNo']);
+        $this->assertStringContainsString('Excel row 2', implode(' ', $preview['rows'][1]['errors']));
+        $this->import($file, [2,3])->assertStatus(422);
+        $this->import($file, [6])->assertStatus(422);
+        $this->assertSame(0, DB::table('projects')->count());
+        $this->import($file, [2,4,5])->assertCreated()->assertJsonPath('data.count', 3);
+        $this->assertSame(3, DB::table('project_main_data')->where('mc_no', '00042')->count());
+        $this->assertDatabaseHas('project_main_data', ['part_no' => '00042']);
+    }
+
+    public function test_database_duplicate_is_blocked_but_version_up_reuses_source_part_no(): void {
+        $this->actingAs($this->actor(), 'web');
+        $sourceFile = $this->workbook([$this->row(['partNo' => '00042'])]);
+        $source = $this->import($sourceFile)->assertCreated()->json('data.created.0');
+        $sourceProject = $this->getJson('/api/v1/projects/'.$source['projectId'])->assertOk()->json('data.project');
+        $this->postJson('/api/v1/projects/'.$source['projectId'].'/actions', [
+            'action' => 'draft_activate', 'lockVersion' => 0,
+            'values' => ['mainData' => $sourceProject['mainData'], 'preparationType' => 'converting', 'convertingRoute' => 'by_design'],
+        ])->assertOk();
+        $sameBusiness = $this->workbook([$this->row(['mcNo' => '00044', 'custName' => ' CUSTOMER  A ', 'partNo' => '00042'])]);
+        $preview = $this->post('/api/v1/projects/import/preview', ['file' => $sameBusiness])->assertOk()->json('data.rows.0');
+        $this->assertSame('duplicate', $preview['status']);
+        $this->assertStringContainsString('database', implode(' ', $preview['errors']));
+        $this->import($sameBusiness)->assertStatus(422);
+        $versionFile = $this->workbook([$this->row(['entryType' => 'version_up', 'previousProjectCode' => $source['sampleNumber'],
+            'mcNo' => '00045', 'partNo' => '00042', 'preparationType' => 'converting', 'convertingRoute' => 'by_design'])]);
+        $this->post('/api/v1/projects/import/preview', ['file' => $versionFile])->assertOk()->assertJsonPath('data.summary.valid', 1);
+        $version = $this->import($versionFile)->assertCreated()->json('data.created.0');
+        $this->assertSame($source['projectId'], DB::table('projects')->where('id', $version['projectId'])->value('source_project_id'));
+        $this->assertSame(2, DB::table('projects')->count());
+    }
+
     public function test_invalid_dates_choices_and_file_extension_are_rejected(): void {
         $this->actingAs($this->actor(), 'web');
         $file = $this->workbook([$this->row(['projectDate' => '2026-02-30', 'preparationType' => 'unknown', 'printing' => 'Maybe'])]);
@@ -219,7 +404,7 @@ class BulkProjectImportTest extends TestCase {
             $file = $this->workbook([$this->row(['mcNo' => '0004'.$index])]);
             $created = $this->import($file)->assertCreated()->json('data.created.0');
             $id = $created['projectId'];
-            $main = ['mcNo' => '0004'.$index, 'custName' => 'Customer A', 'component' => 'Box'];
+            $main = ['mcNo' => '0004'.$index, 'custName' => 'Customer A', 'partNo' => 'PN-0004'.$index, 'component' => 'Box'];
             $this->postJson("/api/v1/projects/$id/actions", ['action' => 'preparation', 'lockVersion' => 0, 'values' => ['route' => 'by_design']])->assertStatus(422);
             $saved = $this->postJson("/api/v1/projects/$id/actions", ['action' => 'draft_save', 'lockVersion' => 0,
                 'values' => ['mainData' => $main, 'preparationType' => '', 'convertingRoute' => '', 'deadline' => '2027-01-15']])->assertOk()->json('data.project');

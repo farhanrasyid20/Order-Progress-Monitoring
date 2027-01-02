@@ -3,6 +3,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Project;
 use App\Services\ProjectService;
+use App\Services\NewProjectIdentity;
 use App\Services\AuditWriter;
 use App\Services\ProjectPresenter;
 use App\Services\ProjectActionService;
@@ -17,17 +18,23 @@ use Illuminate\Validation\Rule;
 
 class ProjectController extends Controller {
     public function index(ProjectPresenter $presenter) {
-        return ApiResponse::success(['projects' => Project::with(['mainData','workflow','history'])->orderBy('created_at', 'desc')->get()->map(fn ($project) => $presenter->order($project))->all()]);
+        $creationSequence = DB::table('audit_events')->selectRaw('MIN(id)')
+            ->whereColumn('audit_events.project_id', 'projects.id');
+        return ApiResponse::success(['projects' => Project::with(['mainData','workflow','history'])
+            ->orderByDesc('created_at')->orderByDesc($creationSequence)->orderByDesc('id')
+            ->get()->map(fn ($project) => $presenter->order($project))->all()]);
     }
     public function show(Project $project, ProjectPresenter $presenter) {
         return ApiResponse::success(['project' => $presenter->order($project)]);
     }
-    public function store(Request $request, ProjectService $service, AuditWriter $audit, ProjectPresenter $presenter, DrawingAssetService $files) {
+    public function store(Request $request, ProjectService $service, AuditWriter $audit, ProjectPresenter $presenter, DrawingAssetService $files, NewProjectIdentity $identity) {
         if (is_string($request->input('payload'))) $request->merge(json_decode($request->input('payload'), true) ?: []);
         $input = $request->validate([
+            'saveMode' => ['nullable', Rule::in(['draft'])],
+            'requestKey' => 'nullable|uuid',
             'entryType' => ['required', Rule::in(['new','version_up'])],
             'previousProjectCode' => 'nullable|string|max:128',
-            'preparationType' => ['required', Rule::in(['converting','offset'])],
+            'preparationType' => ['present', 'nullable', Rule::in(['converting','offset',''])],
             'convertingRoute' => ['nullable', Rule::in(['by_design','by_production'])],
             'pic' => 'nullable|string|max:160',
             'projectDate' => 'nullable|date_format:Y-m-d',
@@ -37,18 +44,57 @@ class ProjectController extends Controller {
             'designFile' => 'nullable|file',
         ]);
         $input = array_merge(['previousProjectCode' => '', 'convertingRoute' => '', 'pic' => '', 'projectDate' => '', 'deadline' => '', 'drawingLink' => ''], $input);
+        $saveDraft = ($input['saveMode'] ?? '') === 'draft';
+        if ($saveDraft && $input['entryType'] !== 'new') return ApiResponse::error('validation_error', 'Version Up cannot be saved as Draft.', 422);
+        if (! $saveDraft && ! in_array($input['preparationType'], ['converting', 'offset'], true)) return ApiResponse::error('validation_error', 'Preparation type is required.', 422);
+        if ($saveDraft && ! in_array($input['preparationType'], [null, '', 'converting', 'offset'], true)) return ApiResponse::error('validation_error', 'Invalid preparation type.', 422);
+        if ($saveDraft && ($input['convertingRoute'] ?? '') !== '' && ($input['preparationType'] !== 'converting' || ! in_array($input['convertingRoute'], ['by_design', 'by_production'], true)))
+            return ApiResponse::error('validation_error', 'Invalid converting route.', 422);
         if ($input['entryType'] === 'version_up' && empty($input['previousProjectCode'])) return ApiResponse::error('validation_error', 'Previous project code is required.', 422);
-        if ($input['preparationType'] === 'converting' && empty($input['convertingRoute'])) return ApiResponse::error('validation_error', 'Converting route is required.', 422);
-        $service->validateFormMainData($input['mainData'], $input['preparationType']);
-        $project = DB::transaction(function () use ($input, $request, $service, $audit, $files) {
-            $project = $service->create($input, $request->user());
-            $audit->write($request->user(), 'project', $project->id, 'created', ['project_no' => $project->project_no], $project->id);
+        if ($input['entryType'] === 'version_up' && empty($input['requestKey'])) return ApiResponse::error('validation_error', 'Request key is required for Version Up.', 422);
+        if (! $saveDraft && $input['preparationType'] === 'converting' && empty($input['convertingRoute'])) return ApiResponse::error('validation_error', 'Converting route is required.', 422);
+        if ($saveDraft) {
+            foreach (['custName', 'component'] as $key) if (! is_string($input['mainData'][$key] ?? null) || trim($input['mainData'][$key]) === '')
+                return ApiResponse::error('validation_error', "$key is required for a Draft.", 422);
+        } else $service->validateFormMainData($input['mainData'], $input['preparationType']);
+        $newPaths = [];
+        try {
+            $project = $identity->runLocked(function () use ($input, $request, $service, $audit, $files, $saveDraft, &$newPaths) {
+                return DB::transaction(function () use ($input, $request, $service, $audit, $files, $saveDraft, &$newPaths) {
+            if ($input['entryType'] === 'version_up') {
+                $key = 'version-up:'.hash('sha256', $request->user()->id.'|'.$input['requestKey']);
+                $fingerprint = hash('sha256', json_encode([
+                    $input['previousProjectCode'], $input['preparationType'], $input['convertingRoute'],
+                    $input['mainData'], $input['pic'], $input['projectDate'], $input['deadline'], $input['drawingLink'],
+                    ! empty($input['designFile']) ? hash_file('sha256', $input['designFile']->getRealPath()) : null,
+                ]));
+                $prior = DB::table('audit_events')->where('idempotency_key', $key)->first();
+                if ($prior) {
+                    if ($prior->request_fingerprint !== $fingerprint) abort(409, 'Request key was already used for different project data.');
+                    return Project::with(['mainData', 'workflow', 'history'])->findOrFail($prior->project_id);
+                }
+            }
+            if ($input['entryType'] === 'new' && (! $saveDraft || is_string($input['mainData']['partNo'] ?? null) && trim($input['mainData']['partNo']) !== '')) app(NewProjectIdentity::class)->assertAvailable($input['mainData']);
+            $project = $saveDraft ? $service->createManualDraft($input, $request->user()) : $service->create($input, $request->user());
+            $audit->write($request->user(), 'project', $project->id, $saveDraft ? 'manual_draft_created' : 'created', ['project_no' => $project->project_no], $project->id);
             if (! empty($input['designFile'])) {
                 $asset = $files->store($input['designFile'], $request->user());
+                $newPaths[] = $asset->storage_key;
                 $project = $files->attach($project, $asset, $request->user(), $audit);
             }
+            if ($input['entryType'] === 'version_up') DB::table('audit_events')->insert([
+                'project_id' => $project->id, 'entity_type' => 'project', 'entity_id' => $project->id,
+                'action' => 'version_up_request', 'actor_user_id' => $request->user()->id,
+                'actor_name' => $request->user()->name, 'occurred_at' => now(),
+                'idempotency_key' => $key, 'request_fingerprint' => $fingerprint,
+            ]);
             return $project;
-        });
+                });
+            });
+        } catch (\Throwable $error) {
+            foreach ($newPaths as $path) Storage::disk('private')->delete($path);
+            throw $error;
+        }
         return ApiResponse::success(['project' => $presenter->order($project)], 201);
     }
     public function action(Request $request, Project $project, ProjectActionService $service, AuditWriter $audit, ProjectPresenter $presenter, DrawingAssetService $files, SampleAssetService $samples) {
@@ -62,7 +108,8 @@ class ProjectController extends Controller {
         if (! empty($data['sampleFile'])) Gate::authorize('sample.upload');
         $newPaths = [];
         try {
-            $updated = DB::transaction(function () use ($request, $project, $service, $audit, $files, $samples, $data, &$newPaths) {
+            $perform = function () use ($request, $project, $service, $audit, $files, $samples, $data, &$newPaths) {
+                return DB::transaction(function () use ($request, $project, $service, $audit, $files, $samples, $data, &$newPaths) {
                 $values = $data['values'];
                 $version = (int) $data['lockVersion'];
                 if (! empty($data['sampleFile'])) {
@@ -115,7 +162,10 @@ class ProjectController extends Controller {
                     $updated = $files->attach($updated, $asset, $request->user(), $audit, $data['action'] === 'submit_drawing');
                 }
                 return $updated;
-            });
+                });
+            };
+            $updated = in_array($data['action'], ['draft_save', 'draft_activate'], true)
+                ? app(NewProjectIdentity::class)->runLocked($perform) : $perform();
         } catch (\Throwable $error) {
             foreach ($newPaths as $path) Storage::disk('private')->delete($path);
             throw $error;

@@ -8,6 +8,7 @@ import { useBoardTypes } from "@/context/board-types-provider";
 import { useAuth } from "@/context/auth-provider";
 import { canEditOffsetVarnish, isOffsetVarnishQueueOrder, varnishSpecificationFields } from "@/lib/workflow/workspace/offset/offset-preparation";
 import { lockedOffsetReadinessMasterFields } from "@/lib/workflow/workspace/offset/offset-readiness";
+import { eligibleVersionUpReference, searchVersionUpReferences, versionUpFormValues } from "@/lib/workflow/workspace/incoming-design/version-up-reference";
 import type {
   PreparationType,
   Order,
@@ -57,7 +58,7 @@ function isHttpLink(value: string) {
   }
 }
 
-function validateDraft(draft: ProjectFormDraft, boardTypes: ReturnType<typeof useBoardTypes>["boardTypes"]): ProjectFormErrors {
+function validateDraft(draft: ProjectFormDraft, boardTypes: ReturnType<typeof useBoardTypes>["boardTypes"], editingExisting: boolean): ProjectFormErrors {
   return getProjectFormConfig(draft, boardTypes).reduce<ProjectFormErrors>((errors, section) => {
     section.fields.forEach((field) => {
       if (!isFieldVisible(field, draft)) {
@@ -66,7 +67,7 @@ function validateDraft(draft: ProjectFormDraft, boardTypes: ReturnType<typeof us
 
       const value = String(getProjectFieldValue(draft, field)).trim();
 
-      if (isFieldRequired(field, draft) && !value) {
+      if (isFieldRequired(field, draft) && !(editingExisting && field.key === "partNo") && !value) {
         errors[field.key] = `${field.label} is required.`;
       }
 
@@ -77,6 +78,10 @@ function validateDraft(draft: ProjectFormDraft, boardTypes: ReturnType<typeof us
 
     return errors;
   }, {});
+}
+
+function projectIdentity(value: string) {
+  return value.trim().replace(/\s+/gu, " ").toLocaleLowerCase();
 }
 
 /**
@@ -117,6 +122,8 @@ export function AddProjectModal({ order, onClose, onSubmit }: AddProjectModalPro
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [designFile, setDesignFile] = useState<File | null>(null);
+  const [referenceQuery, setReferenceQuery] = useState("");
+  const versionRequestKey = useRef<string | null>(null);
   const [customJoinOptions, setCustomJoinOptions] = useState<string[]>(readCustomJoinOptions);
   const [isJoinModalOpen, setIsJoinModalOpen] = useState(false);
   const [newJoinOption, setNewJoinOption] = useState("");
@@ -130,6 +137,8 @@ export function AddProjectModal({ order, onClose, onSubmit }: AddProjectModalPro
   }, [isJoinModalOpen]);
   const invalidFields = getProjectFormConfig(draft, boardTypes).flatMap(section => section.fields)
     .filter(field => isFieldVisible(field, draft) && errors[field.key]);
+  const references = searchVersionUpReferences(orders, referenceQuery);
+  const selectedReference = orders.find((project) => project.no === draft.previousProjectCode && eligibleVersionUpReference(project, orders));
 
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -176,6 +185,7 @@ export function AddProjectModal({ order, onClose, onSubmit }: AddProjectModalPro
       if (field.key === "entryType" && value === "new") {
         nextDraft.previousProjectCode = "";
       }
+      if (field.key === "entryType" && value === "version_up") nextDraft.previousProjectCode = "";
 
       return nextDraft;
     });
@@ -196,12 +206,44 @@ export function AddProjectModal({ order, onClose, onSubmit }: AddProjectModalPro
     });
   };
 
+  const selectReference = (sampleNumber: string) => {
+    const source = orders.find((project) => project.no === sampleNumber);
+    if (!source || !eligibleVersionUpReference(source, orders)) return;
+    setDraft((current) => ({
+      ...current,
+      ...versionUpFormValues(source),
+      pic: source.pic === "-" ? "" : source.pic,
+      projectDate: inputDate(source.projectDate),
+      deadline: inputDate(source.deadline),
+    }));
+    setDesignFile(null);
+    setReferenceQuery("");
+    setErrors({});
+  };
+
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const draftAction = importedDraft && (event.nativeEvent as SubmitEvent).submitter?.getAttribute("data-draft-action") === "save" ? "save" : importedDraft ? "activate" : undefined;
+    const saveDraft = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("data-draft-action") === "save";
+    const draftAction = saveDraft ? "save" : importedDraft ? "activate" : undefined;
     const validationErrors = draftAction === "save"
-      ? Object.fromEntries((["mcNo", "custName", "component"] as const).filter((key) => !draft.mainData[key]?.trim()).map((key) => [key, `${key} is required.`]))
-      : validateDraft(draft, boardTypes);
+      ? Object.fromEntries((order && importedDraft && currentOrder?.workflow.currentProcess !== "manual_project_draft"
+        ? ["mcNo", "custName", "component"] as const : ["custName", "component"] as const)
+        .filter((key) => !draft.mainData[key]?.trim()).map((key) => [key, `${key} is required.`]))
+      : validateDraft(draft, boardTypes, Boolean(order && !importedDraft));
+    if ((!order || importedDraft) && draft.entryType === "version_up" && !selectedReference)
+      validationErrors.previousProjectCode = "Select an eligible reference project.";
+    if (importedDraft && currentOrder?.workflow.currentProcess !== "manual_project_draft" && !draft.mainData.mcNo.trim()) {
+      validationErrors.mcNo = "MC No. is required for an imported Draft.";
+    }
+
+    if ((!order || importedDraft) && draft.entryType === "new" && draft.mainData.partNo.trim() && !validationErrors.partNo) {
+      const customer = projectIdentity(draft.mainData.custName);
+      const partNo = projectIdentity(draft.mainData.partNo);
+      if (orders.some((project) => project.id !== order?.id && projectIdentity(project.mainData.custName) === customer &&
+        projectIdentity(project.mainData.partNo) === partNo)) {
+        validationErrors.partNo = "A project with this Customer Name and PartNo already exists.";
+      }
+    }
 
     if (Object.keys(validationErrors).length) {
       setErrors(validationErrors);
@@ -225,6 +267,7 @@ export function AddProjectModal({ order, onClose, onSubmit }: AddProjectModalPro
               ...sharedValues,
               entryType: "version_up",
               previousProjectCode: draft.previousProjectCode.trim(),
+              requestKey: versionRequestKey.current ??= crypto.randomUUID(),
             }
           : {
               ...sharedValues,
@@ -249,7 +292,7 @@ export function AddProjectModal({ order, onClose, onSubmit }: AddProjectModalPro
 
     const fieldId = `${titleId}-${sectionId}-${field.key}`;
     const error = errors[field.key];
-    const required = isFieldRequired(field, draft);
+    const required = isFieldRequired(field, draft) && !(order && !importedDraft && field.key === "partNo");
     const options = [...(field.options ?? [])];
     if (field.key === "manfJoin1") {
       // Keep saved project values selectable, including values entered before this dropdown existed.
@@ -263,6 +306,7 @@ export function AddProjectModal({ order, onClose, onSubmit }: AddProjectModalPro
       id: fieldId,
       value: getProjectFieldValue(draft, field),
       disabled: isSaving || Boolean(order && (field.key === "entryType" || field.key === "previousProjectCode")) ||
+        (draft.entryType === "version_up" && ["custName", "partNo", "preparationType", "convertingRoute"].includes(field.key)) ||
         ((lockedMasterFields.length > 0 || offsetTypeLocked) && field.key === "preparationType") ||
         lockedMasterFields.some((key) => key === field.key) ||
         (varnishLocked && varnishSpecificationFields.some((key) => key === field.key)) ||
@@ -292,7 +336,19 @@ export function AddProjectModal({ order, onClose, onSubmit }: AddProjectModalPro
           {field.label}
           {required ? <b className="project-form-required"> *</b> : null}
         </span>
-        {field.type === "file" ? (
+        {field.key === "previousProjectCode" && !order ? <>
+          <input type="search" value={referenceQuery} placeholder="Search Sample Number, PartNo, Customer, Component..."
+            aria-label="Search Version Up reference" disabled={isSaving}
+            onChange={(event) => setReferenceQuery(event.target.value)} />
+          <select id={fieldId} value={draft.previousProjectCode} aria-label="Previous Sample Number" aria-invalid={Boolean(error)}
+            aria-describedby={error ? `${fieldId}-error` : undefined} disabled={isSaving}
+            onChange={(event) => selectReference(event.target.value)}>
+            <option value="">Select reference project...</option>
+            {references.map((source) => <option key={source.id} value={source.no}>
+              {source.no} · {source.mainData.partNo} · {source.mainData.custName} · {source.mainData.component}
+            </option>)}
+          </select>
+        </> : field.type === "file" ? (
           <span className={`project-file-picker${isSaving ? " is-disabled" : ""}`}>
             <input
               id={fieldId}
@@ -398,7 +454,7 @@ export function AddProjectModal({ order, onClose, onSubmit }: AddProjectModalPro
               <Button type="button" variant="secondary" onClick={onClose} disabled={isSaving}>
                 Cancel
               </Button>
-              {importedDraft ? <>
+              {importedDraft || !order && draft.entryType === "new" ? <>
                 <button type="submit" data-draft-action="save" className="button button-secondary" disabled={isSaving}>Save Draft</button>
                 <button type="submit" data-draft-action="activate" className="button button-primary" disabled={isSaving}>Save &amp; Continue</button>
               </> : <Button type="submit" icon="save" disabled={isSaving}>

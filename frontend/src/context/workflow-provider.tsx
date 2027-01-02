@@ -11,6 +11,8 @@ import {
   type ReactNode,
 } from "react";
 import { matchesOrder } from "@/lib/workflow/shared/requirement-branches";
+import { sortProjectsByCreation } from "@/lib/workflow/shared/project-order";
+import { eligibleVersionUpReference } from "@/lib/workflow/workspace/incoming-design/version-up-reference";
 import { canCancelProject } from "@/lib/workflow/shared/active-project";
 import { offsetPrintingDone, validOffsetPrintingStatuses, waitingOffsetPrinting } from "@/lib/workflow/workspace/offset/offset-printing";
 import { qcRevisionPreviousData, qcRevisionTargets } from "@/lib/workflow/finish-closing/qc-check/qc-revision";
@@ -270,7 +272,7 @@ export type WorkflowOrdersContextValue = {
   orders: Order[];
   manualOffsetToolingRecords: ManualOffsetToolingRecord[];
   nextProjectCode: string;
-  addProject: (values: ProjectFormValues) => string | Promise<string>;
+  addProject: (values: ProjectFormValues, draftAction?: "save") => string | Promise<string>;
   editProject: (orderNo: string, values: ProjectFormValues, source?: "offset-prepress", draftAction?: "save" | "activate") => string | Promise<string>;
   refreshBackendProjects?: () => Promise<void>;
   createStandaloneRequirementOrder: (
@@ -365,17 +367,18 @@ const offsetPreparationHistory = {
   tooling: { label: "Tooling / Plate", process: "offset_tooling", stage: "offset-plate" },
 } as const;
 
-/** Generates the next monthly Sample Number as YYMMNNN without changing existing numbers. */
+/** Generates Sample Numbers only for projects kept in the local legacy store. */
 export function nextOrderCode(currentOrders: readonly Pick<Order, "no">[], now = new Date()) {
-  const prefix = `${String(now.getFullYear() % 100).padStart(2, "0")}${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const year = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Jakarta", year: "2-digit" }).format(now);
+  const prefix = `S${year}`;
   const highestSequence = currentOrders.reduce((highest, order) => {
-    const match = new RegExp(`^${prefix}(\\d{3})$`).exec(order.no.trim());
+    const match = new RegExp(`^${prefix}(\\d{4})$`).exec(order.no.trim());
     const sequence = Number(match?.[1]);
     return Number.isInteger(sequence) ? Math.max(highest, sequence) : highest;
   }, 0);
 
-  if (highestSequence >= 999) throw new Error(`Monthly Sample Number sequence exhausted for ${prefix}.`);
-  return `${prefix}${String(highestSequence + 1).padStart(3, "0")}`;
+  if (highestSequence >= 9999) throw new Error(`Annual Sample Number sequence exhausted for ${prefix}.`);
+  return `${prefix}${String(highestSequence + 1).padStart(4, "0")}`;
 }
 
 function normalizeProjectCode(value: string) {
@@ -405,6 +408,10 @@ function createVersionUpLineage(
     sourceProjectNo: sourceProject?.no ?? normalizedPreviousCode,
     versionNumber: currentHighestVersion + 1,
   };
+}
+
+function projectIdentity(value: string): string {
+  return value.trim().replace(/\s+/gu, " ").toLocaleLowerCase();
 }
 
 function displayDate(value: string) {
@@ -669,7 +676,7 @@ function isReadyToContinueRequirement(status: RequirementUpdateValues["status"])
 function nextSpkNumber(order: Order) {
   const year = new Date().getFullYear();
   const projectSequence = order.offsetSpks.length + 1;
-  const projectSuffix = order.no.replace(/[^0-9]/g, "").slice(-4) || "0000";
+  const projectSuffix = /^S\d{6}$/.test(order.no) ? order.no : order.no.replace(/[^0-9]/g, "").slice(-4) || "0000";
 
   return `SPK-${year}-${projectSuffix}-${String(projectSequence).padStart(2, "0")}`;
 }
@@ -1121,7 +1128,7 @@ export function migrateLegacyProjectCodes(orders: readonly Order[]): Order[] {
 }
 
 function normalizePersistedOrders(orders: readonly Order[]) {
-  return migrateLegacyProjectCodes(orders.map(normalizePersistedOrder));
+  return orders.map(normalizePersistedOrder);
 }
 
 function readPersistedOrders(saved: string): Order[] {
@@ -1282,7 +1289,7 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
     }));
   }, [currentUserRole, currentUserName, setOrders]);
 
-  const addProject = useCallback((values: ProjectFormValues) => {
+  const addProject = useCallback((values: ProjectFormValues, draftAction?: "save") => {
     const drawingLink = values.designFile
       ? URL.createObjectURL(values.designFile)
       : normalizeDrawingLink(values.drawingLink);
@@ -1292,6 +1299,15 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
     const error = commitOrders((currentOrders) => {
       const createdAt = new Date().toISOString();
       const code = nextOrderCode(currentOrders);
+      const source = values.entryType === "version_up"
+        ? currentOrders.find((order) => order.no === values.previousProjectCode) : undefined;
+      if (values.entryType === "version_up") {
+        if (!source || !eligibleVersionUpReference(source, currentOrders)) return "Select an eligible Version Up reference.";
+        if (projectIdentity(source.mainData.custName) !== projectIdentity(values.mainData.custName) ||
+          projectIdentity(source.mainData.partNo) !== projectIdentity(values.mainData.partNo) ||
+          source.workflow.preparationType !== values.preparationType || source.workflow.convertingRoute !== (values.convertingRoute || null))
+          return "Customer, PartNo, and preparation route must match the Version Up reference.";
+      }
       const lineage: ProjectLineage =
         values.entryType === "version_up"
           ? createVersionUpLineage(currentOrders, values.previousProjectCode)
@@ -1307,12 +1323,20 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
       };
       // Offset starts in Prepress as soon as its Add Project submission succeeds.
       // Existing persisted projects keep their saved stage and legacy handoff path.
-      const stage = values.preparationType === "offset" ? "offset-prepress" : "order";
+      const isDraft = draftAction === "save";
+      const stage = !isDraft && values.preparationType === "offset" ? "offset-prepress" : "order";
       const details = workflowStageDetails[stage];
       const isVersionUp = lineage.entryType === "version_up";
       const process = stage === "order" && isVersionUp
-        ? `Version Up ${lineage.versionNumber}`
+        ? "Version Up"
         : details.process;
+      const productionVersion = isVersionUp && values.preparationType === "converting" && values.convertingRoute === "by_production";
+      const freshRequirement = (kind: "tooling" | "rubber") => {
+        const previous = (kind === "tooling" ? source?.toolingOrders : source?.rubberOrders)?.at(-1);
+        return [{ sequence: 1, continued: false, requirementType: previous?.requirementType ?? "",
+          status: "ordered" as const, requestedBy: values.pic || "", supplier: previous?.supplier ?? "",
+          orderDate: null, expectedDate: null, arrivalDate: null, invoiceNumber: "", price: "", remark: "" }];
+      };
       const material = [mainData.boardQua, mainData.corFlut]
         .filter(Boolean)
         .join(" / ");
@@ -1320,40 +1344,41 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
       return [
         {
           id: `project-${Date.now()}-${code}`,
+          sourceProjectId: source?.id,
           lineage,
           mainData,
           workflow: {
-            preparationType: values.preparationType,
+            preparationType: values.preparationType || null,
             convertingRoute:
               values.preparationType === "converting" && values.convertingRoute
                 ? values.convertingRoute
                 : null,
-            preparationOrders: [],
-            productionOrder: null,
-            materialRequested: false,
+            preparationOrders: productionVersion ? ["tooling", "rubber"] : [],
+            productionOrder: productionVersion ? "tooling" : null,
+            materialRequested: productionVersion,
             currentStage: currentStageForQueue(stage),
-            currentProcess: stage === "order"
+            currentProcess: isDraft ? "manual_project_draft" : stage === "order"
               ? isVersionUp
                 ? `version_up_${lineage.versionNumber}`
                 : "new_project"
               : details.process,
-            currentStatus: currentStatusForQueue(stage, details.status),
+            currentStatus: isDraft ? "draft" : currentStatusForQueue(stage, details.status),
             drawingLink,
             drawingFileName: values.designFile?.name,
             designDecision: null,
             progress: details.progress,
           },
-          toolingOrders: [],
-          rubberOrders: [],
+          toolingOrders: productionVersion ? freshRequirement("tooling") : [],
+          rubberOrders: productionVersion ? freshRequirement("rubber") : [],
           materialRequests: [],
           offsetSpks: [],
           processHistory: [
             {
-              process: isVersionUp ? "version_up" : "new_project",
-              status: "new",
+              process: isDraft ? "manual_project_draft" : isVersionUp ? "version_up" : "new_project",
+              status: isDraft ? "draft" : isVersionUp ? "version_up" : "new",
               date: createdAt,
               user: currentUserName,
-              changeSummary: isVersionUp
+              changeSummary: isDraft ? "Project saved as Draft." : isVersionUp
                 ? `Version Up ${lineage.versionNumber} created from ${lineage.sourceProjectNo}.`
                 : drawingLink
                   ? values.designFile
@@ -1379,13 +1404,13 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
           description: mainData.remark || "-",
           material: material || "-",
           priority: "Medium",
-          process,
+          process: isDraft ? "Manual Draft" : process,
           pic: values.pic || "-",
           projectDate: values.projectDate
             ? displayDate(values.projectDate)
             : new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric" }).format(new Date(createdAt)),
           deadline: displayDate(values.deadline),
-          status: details.status,
+          status: isDraft ? "Draft" : isVersionUp && stage === "order" ? "Version Up" : details.status,
           tone: details.tone,
           stage,
           progress: details.progress,
@@ -1526,10 +1551,10 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
             const status = normalizePreparationOrderStatus(values.toolingRequirement.status);
             prepared = appendHistory({
               ...prepared,
-              toolingOrders: [...prepared.toolingOrders, {
+              toolingOrders: [...prepared.toolingOrders.filter((record) => record.sequence !== 1), {
                 ...values.toolingRequirement,
                 status,
-                sequence: prepared.toolingOrders.length + 1,
+                sequence: 1,
                 continued: false,
               }],
             }, {
@@ -1544,7 +1569,8 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
             const status = normalizePreparationOrderStatus(values.rubberRequirement.status);
             prepared = appendHistory({
               ...prepared,
-              rubberOrders: [...prepared.rubberOrders, { ...values.rubberRequirement, status, sequence: prepared.rubberOrders.length + 1, continued: false }],
+              rubberOrders: [...prepared.rubberOrders.filter((record) => record.sequence !== 1),
+                { ...values.rubberRequirement, status, sequence: 1, continued: false }],
             }, {
               process: "rubber_requirement",
               status,
@@ -1715,11 +1741,18 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
     }, "Project cancellation", undefined, belongsToProject);
   }, [currentUserName, commitOrders]);
 
-  const editProject = useCallback((orderNo: string, values: ProjectFormValues, source?: "offset-prepress") => {
+  const editProject = useCallback((orderNo: string, values: ProjectFormValues, source?: "offset-prepress", draftAction?: "save" | "activate") => {
     const fileUrl = values.designFile ? URL.createObjectURL(values.designFile) : null;
     if (fileUrl) designFileUrls.current.push(fileUrl);
     const error = commitOrders((currentOrders) => {
       const current = currentOrders.find((order) => matchesOrder(order, orderNo));
+      if (draftAction && (!current || current.workflow.currentStatus !== "draft" || current.stage !== "order")) return "This project is not a Draft.";
+      if (draftAction === "activate" && (!values.preparationType || values.preparationType === "converting" && !values.convertingRoute ||
+        current?.lineage.entryType === "new" && !values.mainData.partNo.trim())) return "Complete Preparation Type, Converting Method, and PartNo before activation.";
+      if (draftAction && values.mainData.partNo.trim() && currentOrders.some((order) => order.id !== current?.id &&
+        order.mainData.custName.trim().toLocaleLowerCase() === values.mainData.custName.trim().toLocaleLowerCase() &&
+        order.mainData.partNo.trim().toLocaleLowerCase() === values.mainData.partNo.trim().toLocaleLowerCase()))
+        return "A project with this Customer Name and PartNo already exists.";
       if (source === "offset-prepress" && (current?.workflow.preparationType !== "offset" || current.workflow.currentStatus === "cancelled")) {
         return "This Offset project can no longer be edited.";
       }
@@ -1784,15 +1817,34 @@ export function WorkflowOrdersProvider({ children, currentUserRole = "design", c
           }
           if (Object.keys(progress).length) edited.offsetPreparationProgress = progress;
         }
-        return appendHistory(edited, {
-          process: "project_updated",
-          status: "updated",
+        const activated = draftAction === "activate" ? {
+          ...edited,
+          stage: (preparationType === "offset" ? "offset-prepress" : "order") as WorkflowStage,
+          process: preparationType === "offset" ? "Prepress" : "New Project",
+          status: preparationType === "offset" ? "Waiting for Prepress" : "New",
+          tone: "info" as const,
+          progress: preparationType === "offset" ? 62 : 0,
+          workflow: {
+            ...edited.workflow,
+            currentStage: preparationType === "offset" ? "preparation" as const : "order" as const,
+            currentProcess: preparationType === "offset" ? "Prepress" : "new_project",
+            currentStatus: preparationType === "offset" ? "waiting" as const : "new" as const,
+            progress: preparationType === "offset" ? 62 : 0,
+          },
+        } : edited;
+        const saved = appendHistory(activated, {
+          process: draftAction === "activate" ? "draft_activated" : draftAction === "save" ? "draft_saved" : "project_updated",
+          status: draftAction === "activate" ? "activated" : draftAction === "save" ? "draft" : "updated",
           user: currentUserName,
-          changeSummary: source === "offset-prepress"
+          changeSummary: draftAction === "activate" ? "Project Draft activated." : draftAction === "save" ? "Project Draft saved." : source === "offset-prepress"
             ? "Project data edited from Offset Prepress details."
             : "Project data edited from Incoming Design details.",
           remark: values.mainData.remark.trim(),
         });
+        return draftAction === "activate" && preparationType === "offset" ? appendHistory(saved, {
+          process: "Prepress", status: "Waiting for Prepress", user: "System",
+          changeSummary: "Automatically routed to Prepress after project creation.", remark: "",
+        }) : saved;
       });
     }, "Project data", orderNo);
     if (error && fileUrl) {
@@ -2826,7 +2878,7 @@ export function BackendProjectsProvider({ children, enabled }: { children: React
         body.append("designFile", designFile!);
       }
       const response = await api<{ data: { project: Order } }>(path, { method: "POST", body });
-      setBackendOrders((current) => [response.data.project, ...current]);
+      setBackendOrders((current) => [response.data.project, ...current.filter((order) => order.id !== response.data.project.id)]);
       return "";
     } catch { return "Project could not be saved to the server."; }
   };
@@ -2924,18 +2976,20 @@ export function BackendProjectsProvider({ children, enabled }: { children: React
     } catch { return "FA Report could not be saved to the server. Reload and try again."; }
   };
   const fire = (promise: Promise<string>) => { void promise.then((error) => { if (error) window.alert(error); }); };
-  const merged = useMemo(() => [...backendOrders, ...legacy.orders.filter((order) => !backendIds.has(order.id))], [backendOrders, backendIds, legacy.orders]);
+  const merged = useMemo(() => sortProjectsByCreation([
+    ...backendOrders, ...legacy.orders.filter((order) => !backendIds.has(order.id)),
+  ]), [backendOrders, backendIds, legacy.orders]);
   const value = {
     ...legacy,
     orders: merged,
     manualOffsetToolingRecords: [...backendManualTooling, ...legacy.manualOffsetToolingRecords.filter((row) => !backendManualIds.has(row.id))],
     backendProjectIds,
-    nextProjectCode: nextOrderCode(merged),
-    addProject: (values: ProjectFormValues) => create("/projects", values),
+    nextProjectCode: "Assigned on save",
+    addProject: (values: ProjectFormValues, draftAction?: "save") => create("/projects", draftAction === "save" ? { ...values, saveMode: "draft" } : values),
     createStandaloneRequirementOrder: (kind: StandaloneRequirementKind, values: StandaloneRequirementOrderValues, continueWorkflow: boolean) => create("/projects/standalone", { kind, ...values, continueWorkflow }),
     editProject: (id: string, values: ProjectFormValues, source?: "offset-prepress", draftAction?: "save" | "activate") => isBackend(id)
       ? mutate(id, draftAction === "save" ? "draft_save" : draftAction === "activate" ? "draft_activate" : "edit", { ...values, source })
-      : legacy.editProject(id, values, source),
+      : legacy.editProject(id, values, source, draftAction),
     refreshBackendProjects: async () => {
       const response = await api<{ data: { projects: Order[] } }>("/projects");
       setBackendOrders(response.data.projects);

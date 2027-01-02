@@ -8,7 +8,7 @@ import { api, csrf } from "@/lib/api/client";
 import { buildImportTemplate, type ImportTemplateSchema } from "@/lib/workflow/workspace/incoming-design/import-template";
 
 type ImportSchema = ImportTemplateSchema;
-type PreviewRow = { row: number; mcNo: string; customer: string; component: string; preparationType: string; convertingRoute: string; status: "valid" | "invalid" | "duplicate"; errors: string[] };
+type PreviewRow = { row: number; mcNo: string; customer: string; partNo: string; component: string; preparationType: string; convertingRoute: string; status: "valid" | "invalid" | "duplicate"; errors: string[] };
 type Preview = { hash: string; rows: PreviewRow[]; summary: { total: number; valid: number; invalid: number; duplicate: number } };
 
 function requestError(error: unknown, fallback: string) {
@@ -94,8 +94,8 @@ export function ImportProjectsModal({ onClose, onImported }: { onClose: () => vo
         {file ? <p className="import-file-meta" role="status"><strong>{file.name}</strong><span>{formatAttachmentSize(file.size)}</span></p> : null}
         {preview ? <>
           <div className="import-preview-summary" role="status"><span>Total Rows <strong>{preview.summary.total}</strong></span><span>Valid Rows <strong>{preview.summary.valid}</strong></span><span>Invalid Rows <strong>{preview.summary.invalid}</strong></span><span>Duplicate Rows <strong>{preview.summary.duplicate}</strong></span></div>
-          <div className="table-wrap import-preview-scroll"><table className="data-table"><thead><tr><th>Excel Row</th><th>MC No</th><th>Customer Name</th><th>Component</th><th>Preparation Type</th><th>Converting Method</th><th>Status</th><th>Errors</th></tr></thead>
-            <tbody>{preview.rows.map((row) => <tr key={row.row}><td>{row.row}</td><td>{row.mcNo}</td><td>{row.customer}</td><td>{row.component}</td><td>{row.preparationType || "—"}</td><td>{row.convertingRoute === "by_design" ? "By Design" : row.convertingRoute === "by_production" ? "By Production" : "—"}</td><td><span className={`badge ${row.status === "valid" ? "badge-success" : row.status === "duplicate" ? "badge-warning" : "badge-danger"}`}>{row.status[0].toUpperCase() + row.status.slice(1)}</span></td><td>{row.errors.join("; ") || "—"}</td></tr>)}</tbody></table></div>
+          <div className="table-wrap import-preview-scroll"><table className="data-table"><thead><tr><th>Excel Row</th><th>MC No</th><th>Customer Name</th><th>PartNo</th><th>Component</th><th>Preparation Type</th><th>Converting Method</th><th>Status</th><th>Errors</th></tr></thead>
+            <tbody>{preview.rows.map((row) => <tr key={row.row}><td>{row.row}</td><td>{row.mcNo}</td><td>{row.customer}</td><td>{row.partNo}</td><td>{row.component}</td><td>{row.preparationType || "—"}</td><td>{row.convertingRoute === "by_design" ? "By Design" : row.convertingRoute === "by_production" ? "By Production" : "—"}</td><td><span className={`badge ${row.status === "valid" ? "badge-success" : row.status === "duplicate" ? "badge-warning" : "badge-danger"}`}>{row.status[0].toUpperCase() + row.status.slice(1)}</span></td><td>{row.errors.join("; ") || "—"}</td></tr>)}</tbody></table></div>
           {preview.summary.valid > 0 ? <label className="import-confirmation"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} /><span>Confirm import of {preview.summary.valid} valid row(s). Invalid and duplicate rows will be skipped.</span></label> : null}
         </> : null}
         {error ? <p className="project-form-error" role="alert">{error}</p> : null}

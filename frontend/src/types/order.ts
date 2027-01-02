@@ -603,6 +603,7 @@ type ProjectFormBaseValues = Omit<
 > & {
   preparationType: PreparationType;
   designFile?: File;
+  requestKey?: string;
 };
 
 export type ProjectFormValues =

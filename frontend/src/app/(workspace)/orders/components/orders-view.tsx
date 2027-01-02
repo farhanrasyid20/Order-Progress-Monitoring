@@ -121,7 +121,7 @@ export function OrdersView({
     const normalizedQuery = query.trim().toLowerCase();
 
     return scopedOrders.filter((order) => {
-      const matchesQuery = `${order.no} ${order.customer} ${order.product} ${order.pic} ${order.description}`
+      const matchesQuery = `${order.no} ${order.mainData.partNo ?? ""} ${order.customer} ${order.product} ${order.pic} ${order.description}`
         .toLowerCase()
         .includes(normalizedQuery);
 
@@ -247,12 +247,12 @@ export function OrdersView({
       {isAddModalOpen ? (
         <AddProjectModal
           onClose={() => setIsAddModalOpen(false)}
-          onSubmit={async (values) => {
-            const error = await addProject(values);
+          onSubmit={async (values, draftAction) => {
+            const error = await addProject(values, draftAction === "save" ? "save" : undefined);
             if (error) return error;
             setIsAddModalOpen(false);
             resetPage();
-            setToastMessage("Project added successfully.");
+            setToastMessage(draftAction === "save" ? "Project saved as Draft." : "Project added successfully.");
             window.setTimeout(() => setToastMessage(""), 3200);
           }}
         />

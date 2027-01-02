@@ -17,7 +17,7 @@ class MySqlPhase7OffsetTest extends TestCase {
             $actor = User::create(['id' => 'phase7-mysql-probe', 'name' => 'Probe Designer', 'email' => 'phase7-mysql-probe@example.test', 'role' => 'Designer', 'status' => 'Active']);
             $this->actingAs($actor, 'web');
             $project = $this->postJson('/api/v1/projects', ['entryType' => 'new', 'preparationType' => 'offset',
-                'mainData' => ['custName' => 'Offset Probe', 'boardQua' => 'Board']])->assertCreated()->json('data.project');
+                'mainData' => ['custName' => 'Offset Probe', 'partNo' => 'PN-OFFSET', 'boardQua' => 'Board']])->assertCreated()->json('data.project');
             $id = $project['id'];
             $project = $this->postJson("/api/v1/projects/$id/actions", ['action' => 'offset_plan_submit', 'lockVersion' => 0,
                 'values' => ['rows' => [], 'remark' => 'Material only']])->assertOk()->json('data.project');

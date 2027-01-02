@@ -273,6 +273,17 @@ test("report fields and CSV output retain module data and escape cells", () => {
   assert.equal(exporter.exportFileName(incoming, "2026-08-01", "2026-10-31"), "incoming-design-2026-08-01-to-2026-10-31.csv");
 });
 
+test("Incoming Design export preserves legacy and SYYXXXX Sample Numbers", () => {
+  const report = exporter.buildIncomingDesignExportReport([
+    makeOrder({ id: "legacy", no: "2612006" }),
+    makeOrder({ id: "current", no: "S270001" }),
+  ]);
+  assert.deepEqual(report.rows.map((row) => row.values["Sample Number"]), ["2612006", "S270001"]);
+  const csv = exporter.createCsv(report.columns, report.rows);
+  assert.match(csv, /2612006/);
+  assert.match(csv, /S270001/);
+});
+
 test("all five requested pages use the compact date-range export controls", () => {
   const controls = sourceFile("components/ui/date-range-export-controls.tsx");
   assert.equal((controls.match(/type="date"/g) ?? []).length, 2);

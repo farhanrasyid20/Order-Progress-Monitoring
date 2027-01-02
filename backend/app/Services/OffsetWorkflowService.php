@@ -115,7 +115,9 @@ class OffsetWorkflowService {
         if (! $this->validDate($deadline)) $this->error('deadline', 'Enter a valid SPK deadline.');
         $sequence = DB::table('offset_spks')->where('project_id', $project->id)->count() + 1;
         $digits = preg_replace('/\D/', '', $project->project_no);
-        $id = 'SPK-'.now('Asia/Jakarta')->year.'-'.(substr($digits, -4) ?: '0000').'-'.str_pad((string) $sequence, 2, '0', STR_PAD_LEFT);
+        $projectSuffix = preg_match('/^S[0-9]{6}$/', $project->project_no)
+            ? $project->project_no : (substr($digits, -4) ?: '0000');
+        $id = 'SPK-'.now('Asia/Jakarta')->year.'-'.$projectSuffix.'-'.str_pad((string) $sequence, 2, '0', STR_PAD_LEFT);
         DB::table('offset_spks')->insert([
             'id' => $id, 'project_id' => $project->id, 'customer' => $detail['customer'] ?? $project->customer,
             'product_name' => $detail['productName'] ?? $project->product,

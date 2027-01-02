@@ -18,7 +18,7 @@ class MySqlPhase5ApiTest extends TestCase {
             $this->actingAs($admin, 'web');
             $project = $this->postJson('/api/v1/projects', [
                 'entryType' => 'new', 'preparationType' => 'converting', 'convertingRoute' => 'by_design',
-                'mainData' => ['custName' => 'Probe Customer', 'component' => 'Probe Box'],
+                'mainData' => ['custName' => 'Probe Customer', 'partNo' => 'PN-PROBE', 'component' => 'Probe Box'],
             ])->assertCreated()->json('data.project');
             $id = $project['id'];
             $this->postJson("/api/v1/projects/$id/actions", ['action' => 'preparation', 'lockVersion' => 0, 'values' => ['route' => 'by_design', 'materialRequested' => false]])

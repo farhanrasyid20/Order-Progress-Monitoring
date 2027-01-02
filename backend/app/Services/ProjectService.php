@@ -8,6 +8,7 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class ProjectService {
+    public const PREPRESS_HANDOFF_SUMMARY = 'Automatically routed to Prepress after project creation.';
     private const COMMON = ['mcNo','component','custName','partNo','partNo2','set','sub','singDoub','width','length','dieCutSht','boardQua','corFlut','creaseL','creaseW','slotting','iSizeL','iSizeW','iSizeH','printing','colours','dispFlag','unit','manfJoin1','manfJoin2','weight','assembly','colour2','colour3','colour4','colour5','finishing','fgWeight'];
     private const OPTIONAL = ['liner1','fluting1','liner2','middleLiner','fluting2','liner3','paperboardType','paperboardGsm','fgQuantity','imposition','grammage','printingSide','printingMachine','varnish','lamination','coatingSide','specialEffect','pantoneCount','specialColourCount','emboss','deboss','hotprint','spotUv'];
 
@@ -19,28 +20,72 @@ class ProjectService {
     }
 
     public function create(array $input, User $actor): Project {
-        for ($attempt = 0; $attempt < 3; $attempt++) {
-            try { return DB::transaction(fn () => $this->createOnce($input, $actor)); }
-            catch (\Illuminate\Database\UniqueConstraintViolationException $e) { if ($attempt === 2) throw $e; }
-        }
-        throw new \RuntimeException('Project number allocation failed');
+        return $this->createWithMode($input, $actor);
     }
 
     public function createImportedDraft(array $input, User $actor): Project {
-        for ($attempt = 0; $attempt < 3; $attempt++) {
-            try { return DB::transaction(fn () => $this->createOnce($input, $actor, true)); }
-            catch (\Illuminate\Database\UniqueConstraintViolationException $e) { if ($attempt === 2) throw $e; }
+        return $this->createWithMode($input, $actor, true);
+    }
+
+    public function createManualDraft(array $input, User $actor): Project {
+        return $this->createWithMode($input, $actor, true, 'manual');
+    }
+
+    private function createWithMode(array $input, User $actor, bool $draft = false, string $source = 'import'): Project {
+        return app(NewProjectIdentity::class)->runLocked(function () use ($input, $actor, $draft, $source) {
+            for ($attempt = 0; $attempt < 3; $attempt++) {
+                try { return DB::transaction(fn () => $this->createOnce($input, $actor, $draft, $source)); }
+                catch (\Illuminate\Database\UniqueConstraintViolationException $e) { if ($attempt === 2) throw $e; }
+            }
+            throw new \RuntimeException('Project number allocation failed');
+        });
+    }
+
+    public function initialWorkflowState(string $type, int $version = 0): array {
+        $offset = $type === 'offset';
+        return [
+            'stage' => $offset ? 'offset-prepress' : 'order',
+            'current_stage' => $offset ? 'preparation' : 'order',
+            'current_process' => $offset ? 'Prepress' : ($version ? "version_up_$version" : 'new_project'),
+            'current_status' => $offset ? 'waiting' : 'new',
+            'progress' => $offset ? 62 : 0,
+            'display_process' => $offset ? 'Prepress' : ($version ? 'Version Up' : 'New Project'),
+            'display_status' => $offset ? 'Waiting for Prepress' : ($version ? 'Version Up' : 'New'),
+            'display_tone' => 'info',
+            'display_progress' => $offset ? 62 : 0,
+        ];
+    }
+
+    public function seedVersionUpProduction(Project $project, Project $source): void {
+        if ($project->workflow->preparation_type !== 'converting' || $project->workflow->converting_route !== 'by_production') return;
+        $project->workflow->material_requested = true;
+        $project->workflow->production_order = 'tooling';
+        $project->workflow->save();
+        foreach (['tooling', 'rubber'] as $kind) {
+            DB::table('project_preparation_selections')->insertOrIgnore([
+                'project_id' => $project->id, 'kind' => $kind, 'selected_at' => now(),
+            ]);
+            $previous = DB::table('requirements')->where('project_id', $source->id)->where('kind', $kind)
+                ->orderByDesc('sequence')->first();
+            DB::table('requirements')->insertOrIgnore([
+                'project_id' => $project->id, 'kind' => $kind, 'sequence' => 1,
+                'continued' => false, 'requirement_type' => $previous->requirement_type ?? '',
+                'status' => 'ordered', 'requested_by' => $project->pic === '-' ? '' : $project->pic,
+                'supplier' => $previous->supplier ?? '', 'order_date' => null, 'expected_date' => null,
+                'arrival_date' => null, 'invoice_number' => '', 'price_text' => '', 'remark' => '',
+                'created_at' => now(), 'updated_at' => now(),
+            ]);
         }
-        throw new \RuntimeException('Project number allocation failed');
     }
 
     public function createStandalone(string $kind, array $values, bool $continue, User $actor): Project {
         if (! in_array($kind, ['tooling','rubber'], true)) throw ValidationException::withMessages(['kind' => ['Invalid requirement kind.']]);
         $detail = app(ConvertingRequirementRules::class)->validate($values['requirement'] ?? [], $continue, $kind);
         if (! trim($values['customer'] ?? '') || ! trim($values['product'] ?? '')) throw ValidationException::withMessages(['customer' => ['Customer and Product / Component are required.']]);
+        return app(NewProjectIdentity::class)->runLocked(function () use ($kind, $values, $continue, $detail, $actor) {
         for ($attempt = 0; $attempt < 3; $attempt++) {
             try { return DB::transaction(function () use ($kind, $values, $continue, $detail, $actor) {
-                $code = $this->nextCode();
+                $code = app(SampleNumberGenerator::class)->next();
                 $id = 'standalone-'.$kind.'-'.Str::uuid();
                 $ready = $continue && in_array($detail['status'], ['received','ready'], true);
                 $stage = $ready ? 'material-request' : ($kind === 'tooling' ? 'tooling-progress' : 'rubber-order-setting');
@@ -92,33 +137,29 @@ class ProjectService {
             catch (\Illuminate\Database\UniqueConstraintViolationException $e) { if ($attempt === 2) throw $e; }
         }
         throw new \RuntimeException('Project number allocation failed');
+        });
     }
 
-    private function nextCode(): string {
-        $prefix = now('Asia/Jakarta')->format('ym');
-        $codes = Project::where('project_no', 'like', "$prefix%") ->pluck('project_no');
-        $max = 0;
-        foreach ($codes as $code) if (preg_match('/^'.preg_quote($prefix, '/').'([0-9]{3})$/', $code, $m)) $max = max($max, (int) $m[1]);
-        if ($max >= 999) throw ValidationException::withMessages(['projectNo' => ['Monthly sequence exhausted.']]);
-        return $prefix.str_pad((string) ($max + 1), 3, '0', STR_PAD_LEFT);
-    }
-
-    private function createOnce(array $input, User $actor, bool $draft = false): Project {
-        $code = $this->nextCode();
+    private function createOnce(array $input, User $actor, bool $draft = false, string $draftSource = 'import'): Project {
+        $code = app(SampleNumberGenerator::class)->next();
         $source = null; $root = $code; $version = 0;
         if ($input['entryType'] === 'version_up') {
-            $source = Project::where('project_no', $input['previousProjectCode'])->first();
-            $root = $source?->root_project_no ?? $input['previousProjectCode'];
+            $source = app(VersionUpReference::class)->resolve($input['previousProjectCode']);
+            app(VersionUpReference::class)->validateInput($source, $input);
+            $root = $source->root_project_no;
             $version = (int) Project::where('root_project_no', $root)->max('version_number') + 1;
         }
         $main = $this->normalizeMainData($input['mainData'], $code);
-        $stage = ! $draft && $input['preparationType'] === 'offset' ? 'offset-prepress' : 'order';
-        $displayProcess = $draft ? 'Import Draft' : ($stage === 'offset-prepress' ? 'Prepress' : ($version ? "Version Up $version" : 'New Project'));
-        $displayStatus = $draft ? 'Draft' : ($stage === 'offset-prepress' ? 'Waiting for Prepress' : 'New');
-        $progress = $stage === 'offset-prepress' ? 62 : 0;
+        if ($input['entryType'] === 'new' && app(NewProjectIdentity::class)->key(
+            (string) ($input['mainData']['custName'] ?? ''), (string) ($input['mainData']['partNo'] ?? '')
+        ) !== null) app(NewProjectIdentity::class)->assertAvailable($input['mainData']);
+        $activeState = $this->initialWorkflowState($input['preparationType'] ?: '', $version);
+        $stage = $draft ? 'order' : $activeState['stage'];
+        $draftProcess = $draftSource === 'manual' ? 'Manual Draft' : 'Import Draft';
+        $draftEvent = $draftSource === 'manual' ? 'manual_project_draft' : 'bulk_import_draft';
         $project = Project::create([
             'id' => (string) Str::uuid(), 'project_no' => $code, 'entry_type' => $input['entryType'], 'lock_version' => 0,
-            'root_project_no' => $root, 'source_project_no' => $source?->project_no ?? ($input['entryType'] === 'version_up' ? $input['previousProjectCode'] : null),
+            'root_project_no' => $root, 'source_project_no' => $source?->project_no,
             'source_project_id' => $source?->id, 'version_number' => $version,
             'customer' => $main['cust_name'] ?: '-', 'product' => $main['component'] ?: '-',
             'description' => $main['remark'] ?: '-', 'material' => trim($main['board_qua'].' / '.$main['cor_flut'], ' /') ?: '-',
@@ -128,21 +169,23 @@ class ProjectService {
         $project->mainData()->create($main);
         $project->workflow()->create([
             'preparation_type' => $input['preparationType'] ?: null, 'converting_route' => $input['preparationType'] === 'converting' ? ($input['convertingRoute'] ?: null) : null,
-            'stage' => $stage, 'current_stage' => $stage === 'order' ? 'order' : 'preparation',
-            'current_process' => $draft ? 'bulk_import_draft' : ($stage === 'order' ? ($version ? "version_up_$version" : 'new_project') : $displayProcess),
-            'current_status' => $draft ? 'draft' : ($stage === 'order' ? 'new' : 'waiting'), 'progress' => $progress,
-            'display_process' => $displayProcess, 'display_status' => $displayStatus, 'display_tone' => 'info', 'display_progress' => $progress,
+            ...($draft ? [
+                'stage' => 'order', 'current_stage' => 'order', 'current_process' => $draftEvent,
+                'current_status' => 'draft', 'progress' => 0,
+                'display_process' => $draftProcess, 'display_status' => 'Draft', 'display_tone' => 'info', 'display_progress' => 0,
+            ] : $activeState),
             'drawing_link' => $input['drawingLink'] ?: null, 'updated_at' => now(),
         ]);
+        if ($source && ! $draft) $this->seedVersionUpProduction($project, $source);
         $project->history()->create([
-            'process' => $draft ? 'bulk_import_draft' : ($version ? 'version_up' : 'new_project'), 'status' => $draft ? 'draft' : 'new', 'occurred_at' => now(),
+            'process' => $draft ? $draftEvent : ($version ? 'version_up' : 'new_project'), 'status' => $draft ? 'draft' : ($version ? 'version_up' : 'new'), 'occurred_at' => now(),
             'actor_user_id' => $actor->id, 'actor_name' => $actor->name,
-            'change_summary' => $draft ? 'Project imported as Draft.' : ($version ? "Version Up $version created from {$project->source_project_no}." : 'New project created.'),
+            'change_summary' => $draft ? ($draftSource === 'manual' ? 'Project saved as Draft.' : 'Project imported as Draft.') : ($version ? "Version Up $version created from {$project->source_project_no}." : 'New project created.'),
             'remark' => $main['remark'],
         ]);
         if ($stage === 'offset-prepress') $project->history()->create([
             'process' => 'Prepress', 'status' => 'Waiting for Prepress', 'occurred_at' => now(),
-            'actor_name' => 'System', 'change_summary' => 'Automatically routed to Prepress after project creation.', 'remark' => '',
+            'actor_name' => 'System', 'change_summary' => self::PREPRESS_HANDOFF_SUMMARY, 'remark' => '',
         ]);
         return $project->load(['mainData','workflow','history']);
     }

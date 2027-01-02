@@ -18,17 +18,20 @@ function load(relative, mocks = {}) {
 
 test("download template is an XLSX with text codes, required headers and instructions but no project rows", async () => {
   const { buildImportTemplate } = load("lib/workflow/workspace/incoming-design/import-template.ts");
-  const schema = { fields: { mcNo: "MC No", custName: "Customer Name", component: "Component", preparationType: "Preparation Type" },
-    required: ["mcNo", "custName", "component"], choices: { preparationType: ["converting", "offset"] }, maxRows: 2, maxBytes: 2097152 };
+  const schema = { fields: { mcNo: "MC No", custName: "Customer Name", partNo: "PartNo", component: "Component", preparationType: "Preparation Type" },
+    required: ["mcNo", "custName", "partNo", "component"], choices: { preparationType: ["converting", "offset"] }, maxRows: 2, maxBytes: 2097152 };
   const bytes = await buildImportTemplate(schema);
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(bytes);
   const projects = workbook.getWorksheet("Projects");
   assert.deepEqual(projects.getRow(1).values.slice(1), Object.values(schema.fields));
   assert.equal(projects.getCell("A2").numFmt, "@");
-  assert.equal(projects.getCell("D2").dataValidation.type, "list");
+  assert.equal(projects.getCell("C2").numFmt, "@");
+  assert.equal(projects.getCell("E2").dataValidation.type, "list");
   assert.equal(projects.getRow(2).getCell(1).value, null);
   assert.match(workbook.getWorksheet("Instructions").getCell("B2").value, /leading zeros/);
+  assert.match(workbook.getWorksheet("Instructions").getCell("B2").value, /PartNo/);
+  assert.match(workbook.getWorksheet("Instructions").getCell("B3").value, /Customer Name \+ PartNo/);
 });
 
 test("Incoming import modal keeps one dropzone and requires preview and explicit confirmation", () => {

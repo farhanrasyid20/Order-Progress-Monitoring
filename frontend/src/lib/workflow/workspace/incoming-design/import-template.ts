@@ -20,7 +20,8 @@ export async function buildImportTemplate(schema: ImportTemplateSchema) {
   instructions.columns = [{ width: 28 }, { width: 88 }];
   instructions.addRows([
     ["Import Projects", "One row is one project. Do not rename or reorder Projects sheet headers."],
-    ["Required", "MC No, Customer Name, Component. Preserve leading zeros by entering codes as text."],
+    ["Required", "MC No, Customer Name, PartNo, Component. Preserve leading zeros by entering codes as text."],
+    ["Duplicate Check", "New Project uses Customer Name + PartNo. Reusing MC No or using one PartNo for another customer is allowed."],
     ["Optional", "All other columns may remain blank while the imported project is Draft."],
     ["Project Type", "new or version_up. Version Up requires Previous Sample Number."],
     ["Preparation Type", "converting or offset; may be blank for Draft."],

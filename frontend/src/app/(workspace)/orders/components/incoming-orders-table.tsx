@@ -21,8 +21,9 @@ function workflowStatusLabel(order: Order) {
   if (order.workflow.currentStatus === "cancelled") return "Cancelled";
 
   if (order.stage === "order") {
+    if (order.workflow.currentStatus === "draft") return "Draft";
     return order.lineage.entryType === "version_up"
-      ? "New Project / Version Up"
+      ? "Version Up"
       : "New Project";
   }
 
@@ -161,7 +162,7 @@ export function IncomingOrdersTable({ orders, onShowDetails }: IncomingOrdersTab
   return <div className="table-wrap">
     <table className="incoming-orders-table">
       <thead><tr>
-        <th>Action</th><th>Status</th><th>Preparation Check</th><th>Sample Number</th><th>Production / Design</th>
+        <th>Action</th><th>Status</th><th>Preparation Check</th><th>Sample Number</th><th>PartNo</th><th>Production / Design</th>
         <th>Customer &amp; Product</th><th>PIC</th><th>Deadline</th>
       </tr></thead>
       <tbody>{orders.map((order) => {
@@ -192,6 +193,7 @@ export function IncomingOrdersTable({ orders, onShowDetails }: IncomingOrdersTab
           </td>
           <td><PreparationChecklist order={order} /></td>
           <td><strong className="order-number">{order.no}</strong></td>
+          <td>{order.mainData.partNo?.trim() ? order.mainData.partNo : "-"}</td>
           <td>{productionDesignLabel(order)}</td>
           <td><strong>{order.customer}</strong><span>{order.product}</span></td>
           <td>{order.pic}</td><td>{order.deadline}</td>

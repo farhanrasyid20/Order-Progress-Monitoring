@@ -632,6 +632,65 @@ test("project creation and drawing status audit use the account rather than proj
   assert.equal(h.api().orders[0].processHistory[0].user, "Anantha");
 });
 
+test("manual Save Draft activation matches direct Converting and Offset entry", () => {
+  for (const [type, route] of [["converting", "by_design"], ["converting", "by_production"], ["offset", ""]]) {
+    const h = workflowHarness();
+    h.states[0] = [];
+    const { createEmptyProjectFormDraft } = h.load(path.resolve(__dirname, "../src/app/(workspace)/orders/components/project-form-config.ts"));
+    const values = createEmptyProjectFormDraft();
+    Object.assign(values, { preparationType: type, convertingRoute: route });
+    Object.assign(values.mainData, { mcNo: "00042", custName: `Direct ${type} ${route}`, partNo: "DIRECT-42", component: "Box" });
+    assert.equal(h.api().addProject(values), "");
+    const direct = h.api().orders[0];
+    const draftValues = { ...values, preparationType: "", convertingRoute: "", mainData: { ...values.mainData,
+      custName: `Draft ${type} ${route}`, partNo: "" } };
+    assert.equal(h.api().addProject(draftValues, "save"), "");
+    const draft = h.api().orders[0];
+    assert.equal(draft.workflow.currentStatus, "draft");
+    assert.equal(draft.stage, "order");
+    assert.deepEqual(draft.workflow.preparationOrders, []);
+    assert.equal(h.api().editProject(draft.id, { ...values, mainData: { ...draftValues.mainData, partNo: "DRAFT-42" } }, undefined, "activate"), "");
+    const active = h.api().orders[0];
+    for (const key of ["stage", "process", "status", "progress"]) assert.equal(active[key], direct[key]);
+    assert.equal(active.id, draft.id);
+    assert.equal(active.no, draft.no);
+    assert.equal(active.mainData.partNo, "DRAFT-42");
+    assert.equal(active.processHistory.filter((event) => event.process === "Prepress").length, type === "offset" ? 1 : 0);
+    assert.match(h.api().editProject(active.id, values, undefined, "activate"), /not a Draft/);
+  }
+});
+
+test("local Version Up keeps a completed source and starts fresh production preparations", () => {
+  const h = workflowHarness();
+  h.states[0] = [];
+  const { createEmptyProjectFormDraft } = h.load(path.resolve(__dirname, "../src/app/(workspace)/orders/components/project-form-config.ts"));
+  const values = createEmptyProjectFormDraft();
+  values.preparationType = "converting";
+  values.convertingRoute = "by_production";
+  Object.assign(values.mainData, { custName: "Archive", partNo: "PN-ARCHIVE", component: "Box" });
+  assert.equal(h.api().addProject(values), "");
+  const source = h.api().orders[0];
+  h.states[0] = [{ ...source, stage: "completed", workflow: { ...source.workflow, currentStatus: "completed" } }];
+  const request = { ...values, entryType: "version_up", previousProjectCode: source.no,
+    mainData: { ...values.mainData, boardQua: "Ivory" } };
+  assert.equal(h.api().addProject(request), "");
+  const [version, original] = h.api().orders;
+  assert.equal(version.sourceProjectId, source.id);
+  assert.equal(version.lineage.rootProjectNo, source.no);
+  assert.equal(version.lineage.versionNumber, 1);
+  assert.notEqual(version.no, source.no);
+  assert.equal(version.process, "Version Up");
+  assert.equal(version.status, "Version Up");
+  assert.deepEqual(version.workflow.preparationOrders, ["tooling", "rubber"]);
+  assert.equal(version.workflow.materialRequested, true);
+  assert.equal(version.toolingOrders[0].status, "ordered");
+  assert.equal(version.toolingOrders[0].continued, false);
+  assert.equal(version.toolingOrders[0].arrivalDate, null);
+  assert.equal(version.workflow.drawingLink, null);
+  assert.equal(original.id, source.id);
+  assert.equal(original.workflow.currentStatus, "completed");
+});
+
 test("Offset Dimensions match Converting, retain all values, and keep Weight optional", () => {
   const h = workflowHarness();
   const config = h.load(path.resolve(__dirname, "../src/app/(workspace)/orders/components/project-form-config.ts"));
@@ -693,20 +752,21 @@ test("Converting saves without Weight and keeps Finishing separate in Printing &
   assert.ok(!config.getProjectFormConfig(offset).find((section) => section.id === "printing-colour").fields.some((field) => field.key === "finishing"));
 });
 
-test("new Sample Numbers use a monthly YYMMNNN sequence without changing stored numbers", () => {
+test("local project codes use annual SYYXXXX sequence without changing old codes", () => {
   const h = workflowHarness();
   const { nextOrderCode } = h.load(path.resolve(__dirname, "../src/context/workflow-provider.tsx"));
-  const november = new Date(2026, 10, 22, 9, 0, 0);
-  const december = new Date(2026, 11, 1, 9, 0, 0);
+  const december = new Date("2026-12-31T16:59:59Z");
+  const january = new Date("2026-12-31T17:00:00Z");
   const existing = [
     { no: "2611001" },
-    { no: "2611003" },
-    { no: "2610009" },
+    { no: "S260001" },
+    { no: "S260003" },
     { no: "PSR#260860" },
   ];
 
-  assert.equal(nextOrderCode(existing, november), "2611004");
-  assert.equal(nextOrderCode(existing, december), "2612001");
+  assert.equal(nextOrderCode(existing, december), "S260004");
+  assert.equal(nextOrderCode(existing, january), "S270001");
+  assert.throws(() => nextOrderCode([{ no: "S269999" }], december), /exhausted/);
   assert.equal(existing[3].no, "PSR#260860");
 
   const { createEmptyProjectFormDraft } = h.load(path.resolve(__dirname, "../src/app/(workspace)/orders/components/project-form-config.ts"));
@@ -719,9 +779,9 @@ test("new Sample Numbers use a monthly YYMMNNN sequence without changing stored 
   h.api().addProject(values);
   h.api().addProject(values);
   const [second, first] = h.api().orders;
-  assert.match(first.no, /^\d{7}$/);
-  assert.match(second.no, /^\d{7}$/);
-  assert.equal(Number(second.no.slice(-3)), Number(first.no.slice(-3)) + 1);
+  assert.match(first.no, /^S\d{6}$/);
+  assert.match(second.no, /^S\d{6}$/);
+  assert.equal(Number(second.no.slice(-4)), Number(first.no.slice(-4)) + 1);
   assert.notEqual(first.id, second.id);
 });
 
